@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.2.3';
+  var VERSION = '1.3.0';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -332,6 +332,7 @@
       '<div class="list">' + (recents.length ? recents.map(evRow).join('') : '<div class="li muted">Rien pour l\'instant</div>') + '</div>'
     );
     on('[data-go]', 'click', function (el) { go(el.dataset.go); });
+    on('[data-voir]', 'click', function (el) { showDetail(el.dataset.voir); });
     bindDimeCard();
     on('#hStart', 'click', function () { go('reglages'); });
     on('#hCarnet', 'click', function () { go('carnet'); });
@@ -350,10 +351,88 @@
     on('#eyeDime', 'click', function () { R.cacheDime = !R.cacheDime; save('bm_reglages', R); render(); });
     on('#hDime', 'click', function () { go('dime'); });
   }
+  function kv(k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="' + (cls || '') + '">' + v + '</b></div>'; }
+  function showDetail(id) {
+    var e = events.filter(function (x) { return x.id === id; })[0]; if (!e) return;
+    var d = describe(e), ann = S.annules[e.id], h = '';
+    var tot = 0;
+    h += '<h3>' + d[0] + ' ' + esc(d[1]) + '</h3>';
+    h += '<div class="muted">' + dlong(e.jour) + ' à ' + (e.ts || '').slice(11, 16) + (e.par ? ' · saisi par ' + esc(e.par) : '') + '</div>';
+    if (ann) h += '<div class="bad">↩︎ Saisie annulée' + (ann.par ? ' par ' + esc(ann.par) : '') + ' ' + (ann.jour === today() ? 'aujourd\'hui' : 'le ' + dshort(ann.jour)) + '. Elle ne compte plus dans les calculs.</div>';
+    h += '<div class="card" style="margin-top:10px">';
+    switch (e.type) {
+      case 'comptageStock':
+        var det = S.details[e.id] || [];
+        if (e.depart) h += '<div class="info">Comptage de départ : le stock a été remis à jour, sans calcul de ventes.</div>';
+        h += '<table class="t"><tr><th>Article</th><th class="n">Prévu</th><th class="n">Compté</th><th class="n">Vendu</th><th class="n">Montant</th></tr>' +
+          det.map(function (x) {
+            tot += x.montant;
+            return '<tr><td>' + esc(A(x.art).nom) + '</td><td class="n">' + Math.round(x.avant) + '</td><td class="n"><b>' + x.compte + '</b></td><td class="n">' +
+              (x.vendu ? x.vendu : x.surplus ? '<span class="orange">+' + x.surplus + '</span>' : '0') + '</td><td class="n">' + (x.montant ? fmt(x.montant) : '') + '</td></tr>';
+          }).join('') + '</table>';
+        if (!ann && !e.depart) {
+          var marge = det.reduce(function (s2, x) { return s2 + x.marge; }, 0);
+          h += kv('Ventes au comptant trouvées', fmt(tot)) + kv('Bénéfice', fmt(marge), 'vert') + kv('Dîme sur ces ventes', fmt(Math.max(marge, 0) * S.taux));
+          if (det.some(function (x) { return x.surplus; })) h += '<div class="muted small">« +N » en orange : plus de stock que prévu (achat ou retour oublié ?).</div>';
+        }
+        h += '<div class="muted small" style="margin-top:6px">' + det.length + ' article(s) compté(s).</div>';
+        break;
+      case 'comptageCaisse':
+        var c = S.details[e.id];
+        h += kv('💵 Espèces', fmt(e.esp)) + kv('🌊 Wave', fmt(e.wave)) + kv('🟠 Orange Money', fmt(e.om)) + kv('Total compté', fmt((e.esp || 0) + (e.wave || 0) + (e.om || 0)));
+        if (c) h += kv('Attendu', fmt(c.attendu)) + kv('Écart', (c.ecart > 0 ? '+' : '') + fmt(c.ecart), Math.round(c.ecart) < 0 ? 'rouge' : Math.round(c.ecart) > 0 ? 'orange' : 'vert');
+        if (e.note) h += kv('Explication', esc(e.note));
+        break;
+      case 'credit':
+        h += kv('Client', esc(P(e.personne).nom));
+        h += '<table class="t"><tr><th>Article</th><th class="n">Qté</th><th class="n">Prix</th><th class="n">Total</th></tr>' + e.lignes.map(function (l) {
+          tot += l.qte * l.prix; return '<tr><td>' + esc(A(l.art).nom) + '</td><td class="n">' + l.qte + '</td><td class="n">' + fmt(l.prix) + '</td><td class="n">' + fmt(l.qte * l.prix) + '</td></tr>';
+        }).join('') + '</table>' + kv('Total', fmt(tot));
+        break;
+      case 'achat':
+        if (e.fournisseur) h += kv('Fournisseur', esc(F(e.fournisseur).nom));
+        h += '<table class="t"><tr><th>Article</th><th class="n">Qté</th><th class="n">Prix unité</th><th class="n">Total</th></tr>' + e.lignes.map(function (l) {
+          tot += l.montant; return '<tr><td>' + esc(A(l.art).nom) + '</td><td class="n">' + l.qte + '</td><td class="n">' + fmt(l.qte ? l.montant / l.qte : 0) + '</td><td class="n">' + fmt(l.montant) + '</td></tr>';
+        }).join('') + '</table>' + kv('Total', fmt(tot));
+        var py = e.paye == null ? tot : e.paye;
+        h += kv('Payé', fmt(py) + (e.mode && py ? ' (' + esc(e.mode) + ')' : '')) + (tot - py ? kv('Reste à payer au fournisseur', fmt(tot - py), 'orange') : '');
+        break;
+      case 'perte':
+        h += kv('Raison', esc(e.raison));
+        h += '<table class="t"><tr><th>Article</th><th class="n">Qté</th></tr>' + e.lignes.map(function (l) { return '<tr><td>' + esc(A(l.art).nom) + '</td><td class="n">' + l.qte + '</td></tr>'; }).join('') + '</table>';
+        break;
+      case 'comptageStock_': break;
+      case 'init':
+        h += '<div class="muted">Situation reprise du fichier Excel au 03/11/2026 : articles, carnet, caisse, dîme et épargne de départ.</div>';
+        break;
+      default:
+        if (e.personne) h += kv('Personne', esc(P(e.personne).nom));
+        if (e.fournisseur) h += kv('Fournisseur', esc(F(e.fournisseur).nom));
+        if (e.cat) h += kv('Pour', esc(e.cat));
+        if (e.montant != null && e.type !== 'epargne') h += kv('Montant', fmt(e.montant));
+        if (e.type === 'epargne') h += kv('Montant', fmt(e.montant));
+        if (e.solde != null) h += kv('Nouveau solde', fmt(e.solde));
+        if (e.mode) h += kv('Payé / reçu en', esc(e.mode));
+        if (e.note) h += kv('Note', esc(e.note));
+        if (e.type === 'article') { var ar = e.art; ['nom', 'prix', 'unite', 'cat', 'seuil'].forEach(function (k) { if (ar[k] != null) h += kv(k === 'unite' ? 'Unité' : k === 'cat' ? 'Type' : k === 'seuil' ? 'Seuil d\'alerte' : k === 'prix' ? 'Prix de vente' : 'Nom', k === 'prix' ? fmt(ar[k]) : esc(ar[k])); }); if (ar.archive) h += kv('Retiré de la liste', 'oui'); }
+        if (e.type === 'personne') { if (e.p.nom) h += kv('Nom', esc(e.p.nom)); if (e.p.tel) h += kv('Téléphone', esc(e.p.tel)); if (e.p.archive) h += kv('Retiré du carnet', 'oui'); }
+    }
+    h += '</div>';
+    if (!ann && e.type !== 'init' && e.type !== 'annule') h += '<button class="btn sec" id="dAnn" style="color:var(--rouge);border-color:var(--rouge)">↩︎ Annuler cette saisie</button>';
+    h += '<button class="btn" id="dOk">Fermer</button>';
+    openSheet(h, function (s) {
+      s.querySelector('#dOk').onclick = closeSheet;
+      var b = s.querySelector('#dAnn');
+      if (b) b.onclick = function () { closeSheet(); askAnnule(e); };
+    });
+  }
+  function askAnnule(e) {
+    confirmBox('Annuler : « ' + esc(describe(e)[1]) + ' » ?', 'Oui, annuler cette saisie', function () { addEvent({ type: 'annule', ref: e.id }); toast('Saisie annulée'); render(); }, true);
+  }
   function evRow(e) {
     var d = describe(e), ann = S.annules[e.id];
-    return '<div class="li ' + (ann ? 'struck' : '') + '"><span class="ico">' + d[0] + '</span><span class="grow">' + esc(d[1]) +
-      '<div class="muted">' + dshort(e.jour) + '</div>' + annTxt(ann) + '</span><span class="amt">' + d[2] + '</span></div>';
+    return '<button class="li ' + (ann ? 'struck' : '') + '" data-voir="' + e.id + '"><span class="ico">' + d[0] + '</span><span class="grow">' + esc(d[1]) +
+      '<div class="muted">' + dshort(e.jour) + '</div>' + annTxt(ann) + '</span><span class="amt">' + d[2] + '</span><span class="muted">›</span></button>';
   }
 
   // Vente à crédit
@@ -796,16 +875,17 @@
     list.slice(0, form.lim).forEach(function (e) {
       if (e.jour !== jour) { if (jour) h += '</div>'; jour = e.jour; h += '<div class="daysep">' + dlong(jour) + '</div><div class="list">'; }
       var d = describe(e), ann = S.annules[e.id];
-      h += '<div class="li ' + (ann ? 'struck' : '') + '"><span class="ico">' + d[0] + '</span><span class="grow">' + esc(d[1]) + (e.note && e.type === 'comptageCaisse' ? '<div class="muted">' + esc(e.note) + '</div>' : '') + (e.par ? '<div class="muted small">par ' + esc(e.par) + '</div>' : '') + annTxt(ann) + '</span><span class="amt">' + d[2] + '</span>' +
+      h += '<div class="li ' + (ann ? 'struck' : '') + '" data-voir="' + e.id + '" style="cursor:pointer"><span class="ico">' + d[0] + '</span><span class="grow">' + esc(d[1]) + (e.note && e.type === 'comptageCaisse' ? '<div class="muted">' + esc(e.note) + '</div>' : '') + (e.par ? '<div class="muted small">par ' + esc(e.par) + '</div>' : '') + annTxt(ann) + '</span><span class="amt">' + d[2] + '</span><span class="muted">›</span>' +
         (!ann && e.type !== 'init' ? '<button class="x" data-ann="' + e.id + '" title="Annuler">↩︎</button>' : '') + '</div>';
     });
     if (jour) h += '</div>';
     if (list.length > form.lim) h += '<button class="btn sec" id="more">Voir plus</button>';
-    html('<div class="info">Une erreur ? Touchez ↩︎ pour annuler une saisie, puis refaites-la correctement.</div>' + h);
+    html('<div class="info">Touchez une saisie pour voir tout son détail. Une erreur ? Touchez ↩︎ pour l\'annuler, puis refaites-la correctement.</div>' + h);
     on('#more', 'click', function () { form.lim += 100; render(); });
-    on('[data-ann]', 'click', function (el) {
-      var e = events.filter(function (x) { return x.id === el.dataset.ann; })[0];
-      confirmBox('Annuler : « ' + esc(describe(e)[1]) + ' » ?', 'Oui, annuler cette saisie', function () { addEvent({ type: 'annule', ref: e.id }); toast('Saisie annulée'); render(); }, true);
+    on('[data-voir]', 'click', function (el) { showDetail(el.dataset.voir); });
+    on('[data-ann]', 'click', function (el, ev) {
+      ev.stopPropagation();
+      askAnnule(events.filter(function (x) { return x.id === el.dataset.ann; })[0]);
     });
   };
 

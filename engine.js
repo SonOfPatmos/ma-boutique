@@ -16,7 +16,7 @@
       taux: 0.10, base: 'marge',
       dimeDepart: 0, dimeVersee: 0, epargne: 0,
       caisse: { dernier: null, attendu: 0, depuis: { entrees: 0, sorties: 0, ventes: 0 } },
-      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [],
+      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [], details: {},
       usage: {}, usagePers: {}, derniereDate: null, annules: annules
     };
 
@@ -200,9 +200,11 @@
           break;
 
         case 'comptageStock':
+          var det = S.details[e.id] = [];
           Object.keys(e.comptes).forEach(function (id) {
             var a = art(id); if (!a) return;
             var compte = e.comptes[id], diff = a.stock - compte;
+            det.push({ art: id, avant: a.stock, compte: compte, vendu: !e.depart && diff > 0 ? diff : 0, surplus: !e.depart && diff < 0 ? -diff : 0, montant: !e.depart && diff > 0 ? diff * a.prix : 0, marge: !e.depart && diff > 0 ? diff * (a.prix - a.cmup) : 0, prix: a.prix });
             if (!e.depart && diff > 0) {
               var mt = diff * a.prix, cout = diff * a.cmup;
               S.ventes.push({ ts: e.ts, jour: e.jour, art: id, qte: diff, montant: mt, cout: cout, marge: mt - cout, mode: 'comptant' });
@@ -218,6 +220,7 @@
           var tc = (e.esp || 0) + (e.wave || 0) + (e.om || 0);
           var ec = tc - S.caisse.attendu;
           S.caisses.push({ ts: e.ts, jour: e.jour, id: e.id, attendu: S.caisse.attendu, total: tc, ecart: ec, esp: e.esp, wave: e.wave, om: e.om, note: e.note });
+          S.details[e.id] = S.caisses[S.caisses.length - 1];
           S.caisse.dernier = { ts: e.ts, jour: e.jour, esp: e.esp, wave: e.wave, om: e.om, total: tc };
           S.caisse.attendu = tc;
           break;
