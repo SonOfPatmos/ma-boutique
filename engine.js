@@ -49,6 +49,18 @@
     function use(id) { S.usage[id] = (S.usage[id] || 0) + 1; }
     function useP(id) { S.usagePers[id] = (S.usagePers[id] || 0) + 1; }
 
+    // Les articles créés pendant l'utilisation existent dès le départ : une saisie datée
+    // avant la création de l'article (saisie en retard) doit quand même le trouver.
+    evs.forEach(function (e) {
+      if (e.type !== 'article' || S.articles[e.art.id]) return;
+      var a = S.articles[e.art.id] = { id: e.art.id, nom: e.art.nom || '', cat: e.art.cat || '', unite: e.art.unite || 'Pièce', prix: e.art.prix || 0, stock: 0, cmup: e.art.cmup || 0, seuil: e.art.seuil || 0, archive: false };
+      S.ordreArticles.push(a.id);
+    });
+    // coût de départ d'un article créé en cours de route = son premier prix d'achat connu
+    evs.forEach(function (e) {
+      if (e.type !== 'achat') return;
+      e.lignes.forEach(function (l) { var a = S.articles[l.art]; if (a && !a.cmup && l.qte) a.cmup = l.montant / l.qte; });
+    });
     evs.forEach(function (e) {
       S.derniereDate = e.jour;
       switch (e.type) {
@@ -127,7 +139,7 @@
             S.ventes.push({ ts: e.ts, jour: e.jour, art: l.art, qte: l.qte, montant: mt, cout: cout, marge: mt - cout, mode: 'credit', personne: e.personne });
           });
           useP(e.personne);
-          p.dettes.push(item(e, 'A pris à crédit', totc, { lignes: e.lignes.map(function (l) { return { art: l.art, nom: (art(l.art) || {}).nom, qte: l.qte, prix: l.prix }; }) }));
+          if (totc > 0) p.dettes.push(item(e, 'A pris à crédit', totc, { lignes: e.lignes.map(function (l) { return { art: l.art, nom: (art(l.art) || {}).nom, qte: l.qte, prix: l.prix }; }) }));
           recalc(p);
           p.histo.push({ ts: e.ts, jour: e.jour, txt: 'A pris à crédit : ' + noms.join(', '), m: totc, id: e.id });
           break;
