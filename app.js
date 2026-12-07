@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.5.0';
+  var VERSION = '1.6.0';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -767,12 +767,18 @@
   SCREENS.articles = function () {
     var lim30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
     function recent(x) { return x.creeLe && x.creeLe >= lim30; }
-    var arts = S.ordreArticles.map(A).filter(function (a) { return !a.archive && (!form.nouveaux || recent(a)); }).sort(function (a, b) { return a.nom.localeCompare(b.nom); });
+    form.cree = form.cree || 'tous';
+    function parQui(x) { return form.cree === 'tous' || (form.cree === 'excel' ? !x.creePar : x.creePar === form.cree); }
+    var arts = S.ordreArticles.map(A).filter(function (a) { return !a.archive && (!form.nouveaux || recent(a)) && parQui(a); }).sort(function (a, b) { return a.nom.localeCompare(b.nom); });
     var nbNouv = S.ordreArticles.map(A).filter(function (x) { return !x.archive && recent(x); }).length;
     var aRacheter = arts.filter(function (a) { return a.stock <= (a.seuil || 0); });
     html('<div class="grid2"><div class="card"><h2>Valeur du stock</h2><div class="mid">' + fmt(S.valeurStock) + '</div></div><div class="card"><h2>À racheter</h2><div class="mid orange">' + aRacheter.length + '</div></div></div>' +
       '<input class="inp search" id="as" placeholder="🔎 Chercher un article…" autocomplete="off">' +
       '<div class="chips" style="margin-bottom:8px"><button class="chip ' + (!form.nouveaux ? 'on' : '') + '" id="fAll">Tous</button><button class="chip ' + (form.nouveaux ? 'on' : '') + '" id="fNew">Créés ces 30 jours (' + nbNouv + ')</button></div>' +
+      '<div class="chips chipsfin" style="margin-bottom:8px"><span class="muted small" style="align-self:center">Créés par :</span>' + [['tous', 'Tous'], ['Mathias', 'Mathias'], ['Davy', 'Davy'], ['excel', 'Départ (Excel)']].map(function (o) {
+        var n = S.ordreArticles.map(A).filter(function (x) { return !x.archive && (o[0] === 'tous' || (o[0] === 'excel' ? !x.creePar : x.creePar === o[0])); }).length;
+        return '<button class="chip ' + (form.cree === o[0] ? 'on' : '') + '" data-cree="' + o[0] + '">' + o[1] + ' <span class="muted small">' + n + '</span></button>';
+      }).join('') + '</div>' +
       '<div class="list">' + arts.map(function (a) {
         var marge = a.prix - a.cmup;
         return '<button class="li" data-a="' + a.id + '" data-q="' + esc(a.nom) + '"><span class="grow"><b>' + esc(a.nom) + '</b><div class="muted">Vendu ' + fmt(a.prix) + (a.cmup ? ' · gagne ' + fmt(marge) + ' / ' + esc((a.unite || 'unité').toLowerCase()) : ' · <span class="orange">coût d\'achat inconnu</span>') + '</div></span>' +
@@ -782,8 +788,83 @@
     on('[data-a]', 'click', function (el) { go('article', { id: el.dataset.a }); });
     on('#fAll', 'click', function () { form.nouveaux = false; render(); });
     on('#fNew', 'click', function () { form.nouveaux = true; render(); });
+    on('[data-cree]', 'click', function (el) { form.cree = el.dataset.cree; render(); });
     on('#na', 'click', function () { newArticleSheet(function (id) { go('article', { id: id }); }); });
   };
+  // Tous les mouvements d'un article, sur une période et par auteur
+  function mouvementsArticle(id) {
+    var al = S.alias || {};
+    function R(x) { var n = 0; while (al[x] && n++ < 20) x = al[x]; return x; }
+    var out = [];
+    events.forEach(function (e) {
+      var ann = S.annules[e.id], l, q;
+      if (e.lignes) {
+        var ls = e.lignes.filter(function (x) { return R(x.art) === id; }); if (!ls.length) return;
+        q = ls.reduce(function (s, x) { return s + x.qte; }, 0);
+        if (e.type === 'achat') { var m = ls.reduce(function (s, x) { return s + x.montant; }, 0); out.push({ e: e, ann: ann, ico: '🛒', txt: 'Achat : +' + q + (e.fournisseur ? ' chez ' + F(e.fournisseur).nom : '') + ' (' + fmt(q ? m / q : 0) + ' l\'unité)', qte: q, montant: m, k: 'achat' }); }
+        else if (e.type === 'credit') { var m2 = ls.reduce(function (s, x) { return s + x.qte * x.prix; }, 0); out.push({ e: e, ann: ann, ico: '📝', txt: 'Crédit — ' + P(e.personne).nom + ' : ' + q + ' × ' + fmt(ls[0].prix), qte: q, montant: m2, k: 'credit' }); }
+        else if (e.type === 'perte') out.push({ e: e, ann: ann, ico: '💔', txt: e.raison + ' : −' + q, qte: q, montant: 0, k: 'perte' });
+        return;
+      }
+      if (e.type === 'comptageStock') {
+        var det = (S.details[e.id] || []).filter(function (x) { return x.art === id; })[0];
+        var brut = Object.keys(e.comptes).filter(function (k) { return R(k) === id; });
+        if (!det && !brut.length) return;
+        if (det) out.push({ e: e, ann: ann, ico: '🔢', txt: e.depart ? 'Comptage de départ : ' + det.compte : 'Comptage : prévu ' + Math.round(det.avant) + ', compté ' + det.compte + (det.vendu ? ' → vendu ' + det.vendu + ' au comptant' : det.surplus ? ' → ' + det.surplus + ' de plus que prévu' : ' → rien vendu'), qte: det.vendu, montant: det.montant, k: 'compte' });
+        else out.push({ e: e, ann: ann, ico: '🔢', txt: 'Comptage : ' + brut.map(function (k) { return e.comptes[k]; }).join(' + '), qte: 0, montant: 0, k: 'compte' });
+        return;
+      }
+      if (e.type === 'article' && R(e.art.id) === id) {
+        var ch = []; if (e.art.nom) ch.push('nom « ' + e.art.nom + ' »'); if (e.art.prix != null) ch.push('prix ' + fmt(e.art.prix)); if (e.art.unite) ch.push(e.art.unite); if (e.art.cat) ch.push(e.art.cat); if (e.art.seuil != null) ch.push('seuil ' + e.art.seuil); if (e.art.cmup) ch.push('coût ' + fmt(e.art.cmup)); if (e.art.archive) ch.push('retiré');
+        out.push({ e: e, ann: ann, ico: '✏️', txt: 'Fiche : ' + ch.join(', '), qte: 0, montant: 0, k: 'fiche' });
+      }
+      if (e.type === 'fusion' && (e.vers === id || e.de === id)) out.push({ e: e, ann: ann, ico: '🔗', txt: 'Doublon fusionné : « ' + (e.nomDe || '?') + ' »', qte: 0, montant: 0, k: 'fiche' });
+    });
+    return out.sort(function (x, y) { return x.e.ts < y.e.ts ? 1 : -1; });
+  }
+  function mouvementsHtml(a) {
+    form.mp = form.mp || '30j'; form.mq = form.mq || 'tous';
+    var t = today(), du, au = t;
+    if (form.mp === '7j') du = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+    else if (form.mp === '30j') du = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+    else if (form.mp === 'tout') du = '2000-01-01';
+    else if (form.mp === 'perso') { form.mdu = form.mdu || t.slice(0, 8) + '01'; form.mau = form.mau || t; du = form.mdu; au = form.mau; }
+    else { var pr = periode(form.mp); du = pr[0]; au = pr[1]; }
+    var tous = mouvementsArticle(a.id);
+    var list = tous.filter(function (m) { return m.e.jour >= du && m.e.jour <= au && (form.mq === 'tous' || (m.e.par || '') === form.mq); });
+    var ok = list.filter(function (m) { return !m.ann; });
+    function som(k, f) { return ok.filter(function (m) { return m.k === k; }).reduce(function (s, m) { return s + m[f]; }, 0); }
+    var marge = S.ventes.filter(function (v) { return v.art === a.id && v.jour >= du && v.jour <= au && (form.mq === 'tous' || form.mq === (byId(v) || {}).par); }).reduce(function (s, v) { return s + v.marge; }, 0);
+    var h = '<div class="card"><h2>📜 Mouvements de l\'article</h2>' +
+      '<div class="chips chipsfin">' + [['7j', '7 jours'], ['30j', '30 jours'], ['mois', 'Ce mois'], ['moisPrec', 'Mois dernier'], ['tout', 'Tout'], ['perso', 'Choisir…']].map(function (o) { return '<button class="chip ' + (form.mp === o[0] ? 'on' : '') + '" data-mp="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+      (form.mp === 'perso' ? '<div class="grid2" style="margin-top:8px"><input type="date" class="inp" id="mdu" style="font-size:16px" value="' + du + '"><input type="date" class="inp" id="mau" style="font-size:16px" value="' + au + '"></div>' : '') +
+      '<div class="chips chipsfin" style="margin-top:8px"><span class="muted small" style="align-self:center">Saisi par :</span>' + [['tous', 'Tous'], ['Mathias', 'Mathias'], ['Davy', 'Davy']].map(function (o) { return '<button class="chip ' + (form.mq === o[0] ? 'on' : '') + '" data-mq="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+      '<div style="margin-top:10px">' +
+      '<div class="kv"><span>🛒 Acheté</span><b>' + som('achat', 'qte') + ' · ' + fmt(som('achat', 'montant')) + '</b></div>' +
+      '<div class="kv"><span>📝 Vendu à crédit</span><b>' + som('credit', 'qte') + ' · ' + fmt(som('credit', 'montant')) + '</b></div>' +
+      '<div class="kv"><span>🔢 Vendu au comptant (comptages)</span><b>' + som('compte', 'qte') + ' · ' + fmt(som('compte', 'montant')) + '</b></div>' +
+      '<div class="kv"><span>💔 Casse / maison</span><b>' + som('perte', 'qte') + '</b></div>' +
+      '<div class="kv"><span>Bénéfice</span><b class="vert">' + fmt(marge) + '</b></div>' +
+      '<div class="kv"><span>Dîme sur cet article</span><b>' + fmt(Math.max(marge, 0) * S.taux) + '</b></div></div></div>';
+    h += '<div class="muted small" style="margin:0 4px 6px">' + list.length + ' mouvement(s) — touchez-en un pour voir la saisie complète.</div>';
+    h += '<div class="list">' + (list.length ? list.map(function (m) {
+      return '<div class="li ' + (m.ann ? 'struck' : '') + '" data-voir="' + m.e.id + '" style="cursor:pointer"><span class="ico">' + m.ico + '</span><span class="grow">' + esc(m.txt) +
+        '<div class="muted small">📅 ' + dateHeure(m.e) + (m.e.par ? ' · par ' + esc(m.e.par) : '') + '</div>' + annTxt(m.ann) + '</span><span class="amt">' + (m.montant ? fmt(m.montant) : '') + '</span><span class="muted">›</span></div>';
+    }).join('') : '<div class="li muted">Aucun mouvement sur cette période.</div>') + '</div>';
+    return h;
+  }
+  var evIndex = null, evIndexLen = -1;
+  function byId(v) {
+    if (evIndexLen !== events.length) { evIndex = {}; events.forEach(function (e) { evIndex[e.ts] = e; }); evIndexLen = events.length; }
+    return evIndex[v.ts];
+  }
+  function bindMouvements() {
+    on('[data-mp]', 'click', function (el) { form.mp = el.dataset.mp; render(); });
+    on('[data-mq]', 'click', function (el) { form.mq = el.dataset.mq; render(); });
+    on('#mdu', 'change', function (el) { form.mdu = el.value; render(); });
+    on('#mau', 'change', function (el) { form.mau = el.value; render(); });
+    on('[data-voir]', 'click', function (el) { showDetail(el.dataset.voir); });
+  }
   SCREENS.article = function () {
     var a = A(cur.p.id);
     if (S.alias && S.alias[cur.p.id]) { go('article', { id: a.id }, true); return; }
@@ -805,6 +886,8 @@
       '<div class="kv"><span>Vendus ces 30 jours</span><b>' + q30 + '</b></div>' +
       '<div class="kv"><span>Bénéfice ces 30 jours</span><b class="vert">' + fmt(m30) + '</b></div>' +
       (fusions.length ? '<div class="muted small" style="margin-top:6px">Regroupe aussi : ' + fusions.map(function (f) { return esc(f.nomDe || '?'); }).join(', ') + '</div>' : '') + '</div>' +
+      '<button class="btn ' + (form.edit ? 'light' : 'sec') + '" id="tglEdit">' + (form.edit ? '▲ Fermer la modification' : '✏️ Modifier cet article') + '</button>' +
+      (form.edit ? '' +
       '<div class="info">Modifier l\'article ne pose aucun problème : les ventes, achats et comptages déjà enregistrés suivent l\'article et prennent automatiquement le nouveau nom.</div>' +
       '<label class="lab">Nom</label><input class="inp" id="nom" style="font-size:18px" value="' + esc(a.nom) + '">' +
       '<label class="lab">Prix de vente (1 unité)</label><input class="inp" id="prix" inputmode="numeric" value="' + Math.round(a.prix) + '">' +
@@ -815,7 +898,9 @@
       '<label class="lab">Me prévenir quand il en reste</label><input class="inp" id="seuil" inputmode="numeric" value="' + (a.seuil || 0) + '">' +
       '<button class="btn" id="ok">Enregistrer</button>' +
       '<button class="btn sec" id="fus">🔗 C\'est un doublon : le fusionner avec un autre article</button>' +
-      '<button class="btn sec" id="arch">Je ne vends plus cet article</button>');
+      '<button class="btn sec" id="arch">Je ne vends plus cet article</button>' : '') + '<div style="height:12px"></div>' + mouvementsHtml(a));
+    bindMouvements();
+    on('#tglEdit', 'click', function () { form.edit = !form.edit; render(); });
     $$('[data-k]').forEach(function (box) {
       Array.prototype.forEach.call(box.querySelectorAll('.chip'), function (c) {
         c.onclick = function () { form[box.dataset.k] = c.dataset.v; Array.prototype.forEach.call(box.querySelectorAll('.chip'), function (x) { x.classList.toggle('on', x === c); }); };
