@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.6.0';
+  var VERSION = '1.6.1';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -1084,7 +1084,9 @@
       '<div class="card"><h2>🔢 Comptage de départ</h2><div class="muted">À utiliser le jour du lancement (ou après une longue pause) : le prochain comptage du stock remettra les quantités à jour sans calculer de ventes.</div>' +
       '<button class="btn ' + (R.depart ? 'danger' : 'light') + '" id="depart">' + (R.depart ? 'Annuler le comptage de départ' : 'Le prochain comptage est un comptage de départ') + '</button></div>' +
       '<div class="card"><h2>💾 Copie de secours</h2><button class="btn light" id="exp">Télécharger une copie (fichier)</button><button class="btn light" id="imp">Charger une copie</button><input type="file" id="file" class="hidden"></div>' +
-      '<div class="muted" style="text-align:center">Ma Boutique v' + VERSION + ' · ' + events.length + ' saisies</div>');
+      '<div class="card"><h2>🔄 Version</h2><div class="muted">Version installée : <b>v' + VERSION + '</b> · ' + events.length + ' saisies. Les mises à jour s\'installent toutes seules. Si une mise à jour n\'apparaît pas, touchez ce bouton (il faut internet ; vos données ne sont pas touchées).</div>' +
+      '<button class="btn light" id="maj">Chercher la nouvelle version</button></div>' +
+      '<div class="muted" style="text-align:center">Ma Boutique v' + VERSION + '</div>');
     on('[data-who]', 'click', function (el) { R.appareil = el.dataset.who; save('bm_reglages', R); render(); });
     on('#saveSync', 'click', function () { R.syncUrl = $('#url').value.trim(); R.token = $('#tok').value.trim(); save('bm_reglages', R); doSync(true); });
     on('#restore', 'click', function () { R.syncUrl = $('#url').value.trim(); R.token = $('#tok').value.trim(); save('bm_reglages', R); restore(); });
@@ -1098,6 +1100,11 @@
       });
     });
     on('#depart', 'click', function () { R.depart = !R.depart; save('bm_reglages', R); render(); });
+    on('#maj', 'click', function () {
+      if (!navigator.onLine) { toast('Il faut internet pour chercher la nouvelle version'); return; }
+      var reste = events.filter(function (e) { return !synced[e.id]; }).length;
+      confirmBox('Chercher et installer la nouvelle version ?<div class="muted" style="font-weight:400;font-size:15px;margin-top:6px">Vos saisies restent dans le téléphone' + (reste && R.syncUrl ? ' (et ' + reste + ' saisie(s) seront envoyées à Google ensuite)' : '') + '.</div>', 'Oui, chercher', forcerMiseAJour);
+    });
     on('#exp', 'click', function () {
       var blob = new Blob([JSON.stringify({ app: 'MaBoutique', version: VERSION, date: new Date().toISOString(), events: events })], { type: 'application/json' });
       var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'MaBoutique_copie_' + today() + '.json'; document.body.appendChild(a); a.click(); a.remove();
@@ -1191,7 +1198,25 @@
 
   // ---------- Démarrage ----------
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(function () { });
+    // Mise à jour automatique : dès qu'une nouvelle version est publiée, l'application se recharge toute seule.
+    var dejaRecharge = false, avaitControleur = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (dejaRecharge || !avaitControleur) return; dejaRecharge = true;
+      try { sessionStorage.setItem('bm_maj', '1'); } catch (x) { }
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      function verifier() { try { reg.update(); } catch (x) { } }
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) verifier(); });
+      setInterval(verifier, 30 * 60000);
+    }).catch(function () { });
+    try { if (sessionStorage.getItem('bm_maj')) { sessionStorage.removeItem('bm_maj'); setTimeout(function () { toast('✅ Nouvelle version installée : v' + VERSION); }, 500); } } catch (x) { }
+  }
+  function forcerMiseAJour() {
+    toast('⏳ Recherche de la nouvelle version…');
+    var p1 = ('serviceWorker' in navigator) ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }) : Promise.resolve();
+    var p2 = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : Promise.resolve();
+    Promise.all([p1, p2]).then(function () { location.reload(); }, function () { location.reload(); });
   }
   history.replaceState({ name: 'home', p: {} }, '');
   render();
