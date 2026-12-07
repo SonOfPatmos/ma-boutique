@@ -11,12 +11,28 @@
     var evs = events.filter(function (e) { return e.type !== 'annule' && !annules[e.id]; })
       .slice().sort(function (a, b) { return a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0; });
 
+    // Fusion de doublons : toutes les saisies de l'article « de » passent sur l'article « vers »
+    var alias = {};
+    evs.forEach(function (e) { if (e.type === 'fusion' && e.de !== e.vers) alias[e.de] = e.vers; });
+    function R(id) { var n = 0; while (alias[id] && n++ < 20) id = alias[id]; return id; }
+    if (Object.keys(alias).length) {
+      evs = evs.map(function (e) {
+        if (e.lignes) { var c = {}; for (var k in e) c[k] = e[k]; c.lignes = e.lignes.map(function (l) { var m = {}; for (var j in l) m[j] = l[j]; m.art = R(l.art); return m; }); return c; }
+        if (e.type === 'comptageStock') {
+          var c2 = {}; for (var k2 in e) c2[k2] = e[k2]; c2.comptes = {};
+          Object.keys(e.comptes).forEach(function (id) { var t = R(id); c2.comptes[t] = (c2.comptes[t] || 0) + e.comptes[id]; });
+          return c2;
+        }
+        return e;
+      });
+    }
+
     var S = {
       articles: {}, ordreArticles: [], personnes: {}, fournisseurs: {},
       taux: 0.10, base: 'marge',
       dimeDepart: 0, dimeVersee: 0, epargne: 0,
       caisse: { dernier: null, attendu: 0, depuis: { entrees: 0, sorties: 0, ventes: 0 } },
-      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [], details: {},
+      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [], details: {}, fusions: [],
       usage: {}, usagePers: {}, derniereDate: null, annules: annules
     };
 
@@ -51,10 +67,16 @@
 
     // Les articles créés pendant l'utilisation existent dès le départ : une saisie datée
     // avant la création de l'article (saisie en retard) doit quand même le trouver.
+    var idsDepart = {};
+    evs.forEach(function (e) { if (e.type === 'init') (e.articles || []).forEach(function (a) { idsDepart[a.id] = 1; }); });
     evs.forEach(function (e) {
-      if (e.type !== 'article' || S.articles[e.art.id]) return;
-      var a = S.articles[e.art.id] = { id: e.art.id, nom: e.art.nom || '', cat: e.art.cat || '', unite: e.art.unite || 'Pièce', prix: e.art.prix || 0, stock: 0, cmup: e.art.cmup || 0, seuil: e.art.seuil || 0, archive: false };
+      if (e.type !== 'article' || idsDepart[e.art.id] || S.articles[e.art.id] || alias[e.art.id]) return;
+      var a = S.articles[e.art.id] = { id: e.art.id, nom: e.art.nom || '', cat: e.art.cat || '', unite: e.art.unite || 'Pièce', prix: e.art.prix || 0, stock: 0, cmup: e.art.cmup || 0, seuil: e.art.seuil || 0, archive: false, creeLe: e.jour, creePar: e.par || '' };
       S.ordreArticles.push(a.id);
+    });
+    // coût saisi à la main pour un article sans achat connu
+    evs.forEach(function (e) {
+      if (e.type === 'article' && e.art.cmup && S.articles[e.art.id] && !S.articles[e.art.id].cmup) S.articles[e.art.id].cmup = e.art.cmup;
     });
     // coût de départ d'un article créé en cours de route = son premier prix d'achat connu
     evs.forEach(function (e) {
@@ -67,8 +89,15 @@
         case 'init':
           S.taux = e.taux; S.base = e.base; S.dimeDepart = e.dimeDue || 0; S.epargne = e.epargne || 0;
           (e.articles || []).forEach(function (a) {
+            if (alias[a.id]) return;
+            if (S.ordreArticles.indexOf(a.id) < 0) S.ordreArticles.push(a.id);
             S.articles[a.id] = { id: a.id, nom: a.nom, cat: a.cat, unite: a.unite, prix: a.prix, stock: a.stock, cmup: a.cmup, seuil: a.seuil || 0, archive: false, compteLe: e.jour };
-            S.ordreArticles.push(a.id);
+          });
+          (e.articles || []).forEach(function (a) {
+            var t = alias[a.id] ? S.articles[R(a.id)] : null; if (!t) return;
+            var s1 = Math.max(t.stock, 0), s2 = Math.max(a.stock, 0);
+            if (s1 + s2 > 0) t.cmup = (s1 * t.cmup + s2 * a.cmup) / (s1 + s2); else if (!t.cmup) t.cmup = a.cmup;
+            t.stock += a.stock;
           });
           (e.personnes || []).forEach(function (p) {
             var np = newP({ id: p.id, nom: p.nom, solde: 0, histo: [] });
@@ -86,6 +115,10 @@
           S.caisse.attendu = S.caisse.dernier.total;
           break;
 
+        case 'fusion':
+          S.fusions.push(e);
+          break;
+
         case 'dimeAjust':
           S.dimeDepart += e.montant;
           break;
@@ -96,6 +129,7 @@
           break;
 
         case 'article':
+          if (alias[e.art.id]) break;
           var a0 = S.articles[e.art.id];
           if (!a0) {
             a0 = S.articles[e.art.id] = { id: e.art.id, nom: '', cat: '', unite: 'Pièce', prix: 0, stock: 0, cmup: 0, seuil: 0, archive: false };
@@ -141,7 +175,7 @@
           useP(e.personne);
           if (totc > 0) p.dettes.push(item(e, 'A pris à crédit', totc, { lignes: e.lignes.map(function (l) { return { art: l.art, nom: (art(l.art) || {}).nom, qte: l.qte, prix: l.prix }; }) }));
           recalc(p);
-          p.histo.push({ ts: e.ts, jour: e.jour, txt: 'A pris à crédit : ' + noms.join(', '), m: totc, id: e.id });
+          p.histo.push({ ts: e.ts, jour: e.jour, txt: 'A pris à crédit : ' + noms.join(', '), m: totc, id: e.id, lignes: e.lignes });
           break;
 
         case 'paiement':
@@ -238,6 +272,9 @@
           break;
       }
     });
+
+    Object.keys(alias).forEach(function (id) { if (S.articles[R(id)]) S.articles[id] = S.articles[R(id)]; });
+    S.alias = alias;
 
     // Dîme
     var margeTot = S.ventes.reduce(function (s, v) { return s + v.marge; }, 0);

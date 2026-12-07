@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.3.1';
+  var VERSION = '1.4.0';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -63,6 +63,7 @@
       case 'apport': return ['➕', 'Ajouté mon argent' + m, fmt(e.montant)];
       case 'epargne': return ['🏦', (e.sens > 0 ? 'Mis de côté (épargne)' : 'Repris de l\'épargne') + m, fmt(e.montant)];
       case 'dime': return ['🙏', 'Dîme versée' + m, fmt(e.montant)];
+      case 'fusion': return ['🔗', 'Doublon fusionné : « ' + (e.nomDe || '?') + ' » → « ' + A(e.vers).nom + ' »', ''];
       case 'dimeAjust': return ['✏️', 'Dîme à verser corrigée (' + (e.montant >= 0 ? '+' : '') + fmt(e.montant) + ')' + (e.note ? ' — ' + e.note : ''), ''];
       case 'article': return ['📦', 'Article : ' + (e.art.nom || A(e.art.id).nom), e.art.prix != null ? fmt(e.art.prix) : ''];
       case 'personne': return ['👤', 'Personne : ' + (e.p.nom || P(e.p.id).nom), ''];
@@ -706,7 +707,7 @@
     var histo = p.histo.slice().reverse();
     function openList(list) {
       return '<div class="list">' + list.slice().reverse().map(function (x) {
-        var det = x.lignes ? x.lignes.map(function (l) { return esc(l.qte + ' × ' + (l.nom || A(l.art).nom)) + ' <span class="muted">à ' + fmt(l.prix) + '</span>'; }).join('<br>') : '';
+        var det = x.lignes ? x.lignes.map(function (l) { return esc(l.qte + ' × ' + A(l.art).nom) + ' <span class="muted">à ' + fmt(l.prix) + '</span>'; }).join('<br>') : '';
         var partiel = x.reste < x.montant - 0.5;
         return '<div class="li" style="align-items:flex-start"><span class="grow"><b style="font-size:15px">' + esc(x.txt) + '</b>' +
           (det ? '<div style="font-size:15px;margin-top:2px">' + det + '</div>' : '') +
@@ -731,14 +732,15 @@
       (s > 0 ? '<button class="li" data-a="rendu"><span class="ico">📤</span><span class="grow">Je lui ai rendu de l\'argent</span></button>' : '<button class="li" data-a="paiement"><span class="ico">💵</span><span class="grow">Il m\'a payé</span></button>') +
       '<button class="li" id="edit"><span class="ico">✏️</span><span class="grow">Modifier le nom / corriger le solde</span></button></div>' +
       '<div class="daysep">Tout l\'historique</div><div class="list">' + (histo.length ? histo.map(function (h) {
-        return '<div class="li"><span class="grow">' + esc(h.txt) + '<div class="muted">' + dshort(h.jour) + '</div></span><span class="amt ' + (h.m > 0 ? 'rouge' : 'vert') + '">' + (h.m > 0 ? '+' : '') + fmt(h.m) + '</span></div>';
+        var ht = h.lignes ? 'A pris à crédit : ' + h.lignes.map(function (l) { return l.qte + ' ' + A(l.art).nom; }).join(', ') : h.txt;
+        return '<div class="li"><span class="grow">' + esc(ht) + '<div class="muted">' + dshort(h.jour) + '</div></span><span class="amt ' + (h.m > 0 ? 'rouge' : 'vert') + '">' + (h.m > 0 ? '+' : '') + fmt(h.m) + '</span></div>';
       }).join('') : '<div class="li muted">Rien pour l\'instant</div>') + '</div>');
     on('[data-a]', 'click', function (el) {
       var a = el.dataset.a;
       if (a === 'credit' || a === 'paiement') go(a, { personne: p.id }); else go('money', { kind: a, personne: p.id });
     });
     on('#rappel', 'click', function () {
-      var lst = p.dettes.map(function (x) { return '- ' + dshort(x.jour) + ' : ' + (x.lignes ? x.lignes.map(function (l) { return l.qte + ' ' + (l.nom || A(l.art).nom); }).join(', ') : x.txt.replace('A pris à crédit : ', '')) + ' = ' + fmt(x.reste); }).join('\n');
+      var lst = p.dettes.map(function (x) { return '- ' + dshort(x.jour) + ' : ' + (x.lignes ? x.lignes.map(function (l) { return l.qte + ' ' + A(l.art).nom; }).join(', ') : x.txt.replace('A pris à crédit : ', '')) + ' = ' + fmt(x.reste); }).join('\n');
       var txt = 'Bonjour ' + p.nom + ', petit rappel de la boutique de Mathias :\n' + lst + '\nTotal à payer : ' + fmt(p.solde) + '.\nMerci et que Dieu vous bénisse !';
       window.open((p.tel ? 'https://wa.me/' + p.tel.replace(/\D/g, '') : 'https://wa.me/') + '?text=' + encodeURIComponent(txt), '_blank');
     });
@@ -763,41 +765,93 @@
 
   // Articles
   SCREENS.articles = function () {
-    var arts = S.ordreArticles.map(A).filter(function (a) { return !a.archive; }).sort(function (a, b) { return a.nom.localeCompare(b.nom); });
+    var lim30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+    function recent(x) { return x.creeLe && x.creeLe >= lim30; }
+    var arts = S.ordreArticles.map(A).filter(function (a) { return !a.archive && (!form.nouveaux || recent(a)); }).sort(function (a, b) { return a.nom.localeCompare(b.nom); });
+    var nbNouv = S.ordreArticles.map(A).filter(function (x) { return !x.archive && recent(x); }).length;
     var aRacheter = arts.filter(function (a) { return a.stock <= (a.seuil || 0); });
     html('<div class="grid2"><div class="card"><h2>Valeur du stock</h2><div class="mid">' + fmt(S.valeurStock) + '</div></div><div class="card"><h2>À racheter</h2><div class="mid orange">' + aRacheter.length + '</div></div></div>' +
       '<input class="inp search" id="as" placeholder="🔎 Chercher un article…" autocomplete="off">' +
+      '<div class="chips" style="margin-bottom:8px"><button class="chip ' + (!form.nouveaux ? 'on' : '') + '" id="fAll">Tous</button><button class="chip ' + (form.nouveaux ? 'on' : '') + '" id="fNew">Créés ces 30 jours (' + nbNouv + ')</button></div>' +
       '<div class="list">' + arts.map(function (a) {
         var marge = a.prix - a.cmup;
-        return '<button class="li" data-a="' + a.id + '" data-q="' + esc(a.nom) + '"><span class="grow"><b>' + esc(a.nom) + '</b><div class="muted">Vendu ' + fmt(a.prix) + ' · gagne ' + fmt(marge) + ' / ' + esc((a.unite || 'unité').toLowerCase()) + '</div></span>' +
-          '<span style="text-align:right"><b>' + Math.round(a.stock) + '</b><br>' + (a.stock <= (a.seuil || 0) ? '<span class="tag o">à racheter</span>' : '<span class="muted small">en stock</span>') + '</span></button>';
+        return '<button class="li" data-a="' + a.id + '" data-q="' + esc(a.nom) + '"><span class="grow"><b>' + esc(a.nom) + '</b><div class="muted">Vendu ' + fmt(a.prix) + (a.cmup ? ' · gagne ' + fmt(marge) + ' / ' + esc((a.unite || 'unité').toLowerCase()) : ' · <span class="orange">coût d\'achat inconnu</span>') + '</div></span>' +
+          '<span style="text-align:right"><b>' + Math.round(a.stock) + '</b><br>' + (a.stock <= (a.seuil || 0) ? '<span class="tag o">à racheter</span>' : '<span class="muted small">en stock</span>') + (recent(a) ? '<br><span class="tag">nouveau' + (a.creePar ? ' · ' + esc(a.creePar) : '') + '</span>' : '') + '</span></button>';
       }).join('') + '</div><button class="btn sec" id="na">＋ Nouvel article</button>');
     filterBind('#as', '[data-q]');
     on('[data-a]', 'click', function (el) { go('article', { id: el.dataset.a }); });
+    on('#fAll', 'click', function () { form.nouveaux = false; render(); });
+    on('#fNew', 'click', function () { form.nouveaux = true; render(); });
     on('#na', 'click', function () { newArticleSheet(function (id) { go('article', { id: id }); }); });
   };
   SCREENS.article = function () {
     var a = A(cur.p.id);
+    if (S.alias && S.alias[cur.p.id]) { go('article', { id: a.id }, true); return; }
+    form.unite = form.unite || a.unite || 'Pièce'; form.cat = form.cat || a.cat || 'Divers';
     var ventes = S.ventes.filter(function (v) { return v.art === a.id; });
-    var q30 = 0, m30 = 0, lim = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-    ventes.forEach(function (v) { if (v.jour >= lim) { q30 += v.qte; m30 += v.marge; } });
-    html('<div class="card"><div class="mid">' + esc(a.nom) + '</div><div class="muted">' + esc(a.unite || '') + ' · ' + esc(a.cat || '') + '</div>' +
+    var q30 = 0, m30 = 0, qTot = 0, lim = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+    ventes.forEach(function (v) { qTot += v.qte; if (v.jour >= lim) { q30 += v.qte; m30 += v.marge; } });
+    function chips(list, key) {
+      if (list.indexOf(form[key]) < 0) list = list.concat([form[key]]);
+      return '<div class="chips" data-k="' + key + '">' + list.map(function (u) { return '<button class="chip ' + (form[key] === u ? 'on' : '') + '" data-v="' + esc(u) + '">' + esc(u) + '</button>'; }).join('') + '</div>';
+    }
+    var fusions = S.fusions.filter(function (f) { return f.vers === a.id; });
+    html('<div class="card"><div class="mid">' + esc(a.nom) + '</div><div class="muted">' + esc(a.unite || '') + ' · ' + esc(a.cat || '') +
+      (a.creeLe ? ' · créé le ' + dshort(a.creeLe) + (a.creePar ? ' par ' + esc(a.creePar) : '') : '') + '</div>' +
       '<div class="kv"><span>En stock (calculé)</span><b>' + Math.round(a.stock) + '</b></div>' +
       '<div class="kv"><span>Dernier comptage</span><b>' + (a.compteLe ? dshort(a.compteLe) : '—') + '</b></div>' +
       '<div class="kv"><span>Coût moyen d\'achat</span><b>' + fmt(a.cmup) + '</b></div>' +
       '<div class="kv"><span>Bénéfice par unité</span><b class="vert">' + fmt(a.prix - a.cmup) + '</b></div>' +
       '<div class="kv"><span>Vendus ces 30 jours</span><b>' + q30 + '</b></div>' +
-      '<div class="kv"><span>Bénéfice ces 30 jours</span><b class="vert">' + fmt(m30) + '</b></div></div>' +
-      '<label class="lab">Prix de vente</label><input class="inp" id="prix" inputmode="numeric" value="' + Math.round(a.prix) + '">' +
+      '<div class="kv"><span>Bénéfice ces 30 jours</span><b class="vert">' + fmt(m30) + '</b></div>' +
+      (fusions.length ? '<div class="muted small" style="margin-top:6px">Regroupe aussi : ' + fusions.map(function (f) { return esc(f.nomDe || '?'); }).join(', ') + '</div>' : '') + '</div>' +
+      '<div class="info">Modifier l\'article ne pose aucun problème : les ventes, achats et comptages déjà enregistrés suivent l\'article et prennent automatiquement le nouveau nom.</div>' +
       '<label class="lab">Nom</label><input class="inp" id="nom" style="font-size:18px" value="' + esc(a.nom) + '">' +
+      '<label class="lab">Prix de vente (1 unité)</label><input class="inp" id="prix" inputmode="numeric" value="' + Math.round(a.prix) + '">' +
+      '<div class="muted small">Le nouveau prix vaut pour les ventes à venir. Les ventes passées gardent leur prix.</div>' +
+      (!a.cmup ? '<div class="note" style="margin-top:14px">⚠️ Le coût d\'achat de cet article est inconnu (aucun achat enregistré). Sans lui, tout le prix de vente compte comme bénéfice et la dîme est trop haute.</div><label class="lab">Coût d\'achat d\'une unité</label><input class="inp" id="cout" inputmode="numeric" placeholder="ex : 75">' : '') +
+      '<label class="lab">Se vend à</label>' + chips(UNITES.slice(), 'unite') +
+      '<label class="lab">Type</label>' + chips(CATS.slice(), 'cat') +
       '<label class="lab">Me prévenir quand il en reste</label><input class="inp" id="seuil" inputmode="numeric" value="' + (a.seuil || 0) + '">' +
-      '<button class="btn" id="ok">Enregistrer</button><button class="btn sec" id="arch">Je ne vends plus cet article</button>');
+      '<button class="btn" id="ok">Enregistrer</button>' +
+      '<button class="btn sec" id="fus">🔗 C\'est un doublon : le fusionner avec un autre article</button>' +
+      '<button class="btn sec" id="arch">Je ne vends plus cet article</button>');
+    $$('[data-k]').forEach(function (box) {
+      Array.prototype.forEach.call(box.querySelectorAll('.chip'), function (c) {
+        c.onclick = function () { form[box.dataset.k] = c.dataset.v; Array.prototype.forEach.call(box.querySelectorAll('.chip'), function (x) { x.classList.toggle('on', x === c); }); };
+      });
+    });
     on('#ok', 'click', function () {
       var p = num($('#prix').value), n = $('#nom').value.trim(), se = num($('#seuil').value) || 0;
+      if (!n) return $('#nom').focus();
       if (p == null) return $('#prix').focus();
-      var ch = {}; if (p !== a.prix) ch.prix = p; if (n && n !== a.nom) ch.nom = n; if (se !== (a.seuil || 0)) ch.seuil = se;
-      if (Object.keys(ch).length) { ch.id = a.id; addEvent({ type: 'article', art: ch }); }
-      toast('✅ Article mis à jour'); back();
+      var autre = S.ordreArticles.map(A).filter(function (x) { return x.id !== a.id && !x.archive && norm(x.nom) === norm(n); })[0];
+      if (autre) { toast('« ' + autre.nom + ' » existe déjà. Utilisez plutôt « C\'est un doublon ».'); return; }
+      var ch = {}; if (p !== a.prix) ch.prix = p; if (n !== a.nom) ch.nom = n; if (se !== (a.seuil || 0)) ch.seuil = se;
+      if (form.unite !== a.unite) ch.unite = form.unite; if (form.cat !== a.cat) ch.cat = form.cat;
+      var co = $('#cout') ? num($('#cout').value) : null; if (co != null && co > 0) ch.cmup = co;
+      if (Object.keys(ch).length) { ch.id = a.id; addEvent({ type: 'article', art: ch }); toast('✅ Article mis à jour'); } else toast('Rien n\'a changé');
+      back();
+    });
+    on('#fus', 'click', function () {
+      var list = S.ordreArticles.map(A).filter(function (x) { return x.id !== a.id && !x.archive; }).sort(function (x, y) { return x.nom.localeCompare(y.nom); });
+      openSheet('<h3>Fusionner « ' + esc(a.nom) + ' »</h3><div class="muted">Choisissez le bon article. Tout ce qui a été saisi sur « ' + esc(a.nom) + ' » (achats, ventes, stock, comptages) passera sur lui, puis « ' + esc(a.nom) + ' » disparaîtra de la liste.</div>' +
+        '<input class="inp search" id="fs" placeholder="🔎 Chercher le bon article…" autocomplete="off" style="margin-top:10px">' +
+        '<div class="list" style="max-height:45vh;overflow:auto">' + list.map(function (x) { return '<button class="li" data-cible="' + x.id + '" data-q="' + esc(x.nom) + '"><span class="grow"><b>' + esc(x.nom) + '</b><div class="muted">' + esc(x.unite || '') + ' · ' + fmt(x.prix) + ' · stock ' + Math.round(x.stock) + '</div></span></button>'; }).join('') + '</div>' +
+        '<button class="btn sec" id="fNo">Annuler</button>', function (s) {
+          var q = s.querySelector('#fs');
+          q.oninput = function () { var v = norm(q.value); Array.prototype.forEach.call(s.querySelectorAll('[data-cible]'), function (b) { b.style.display = !v || norm(b.dataset.q).indexOf(v) >= 0 ? '' : 'none'; }); };
+          s.querySelector('#fNo').onclick = closeSheet;
+          Array.prototype.forEach.call(s.querySelectorAll('[data-cible]'), function (b) {
+            b.onclick = function () {
+              var t = A(b.dataset.cible); closeSheet();
+              confirmBox('Fusionner « ' + esc(a.nom) + ' » dans « ' + esc(t.nom) + ' » ?<div class="muted" style="font-weight:400;font-size:15px;margin-top:6px">Le stock et l\'historique seront regroupés. Si c\'est une erreur, on peut annuler la fusion dans « Toutes mes saisies ».</div>', 'Oui, fusionner', function () {
+                addEvent({ type: 'fusion', de: a.id, vers: t.id, nomDe: a.nom, nomVers: t.nom });
+                toast('✅ Fusionné dans « ' + t.nom + ' »'); go('article', { id: t.id }, true);
+              });
+            };
+          });
+        });
     });
     on('#arch', 'click', function () { confirmBox('Retirer « ' + esc(a.nom) + ' » de la liste ?', 'Oui, retirer', function () { addEvent({ type: 'article', art: { id: a.id, archive: true } }); go('articles', {}, true); }); });
   };
