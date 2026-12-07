@@ -90,3 +90,5 @@ table.t td.n,table.t th.n{text-align:right;white-space:nowrap}
 .steps{display:flex;gap:6px;margin-bottom:10px}
 .steps div{flex:1;height:6px;border-radius:3px;background:var(--bord)}
 .steps div.on{background:var(--vert)}
+
+.chipsfin{gap:6px}.chipsfin .chip{font-size:15px;padding:6px 10px}

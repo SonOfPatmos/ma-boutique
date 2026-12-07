@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.4.0';
+  var VERSION = '1.5.0';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -922,19 +922,56 @@
   };
 
   // Historique
+  var GROUPES = [
+    ['tout', 'Tout', null],
+    ['achat', '🛒 Achats', ['achat']],
+    ['credit', '📝 Crédits', ['credit']],
+    ['paiement', '💵 Paiements reçus', ['paiement']],
+    ['compte', '🔢 Comptages', ['comptageStock', 'comptageCaisse']],
+    ['depense', '🚚 Dépenses', ['depense', 'paiementFournisseur']],
+    ['perte', '💔 Casse / maison', ['perte']],
+    ['argent', '🤝 Prêts et argent', ['pret', 'garde', 'rendu', 'prelevement', 'apport', 'epargne', 'soldePersonne']],
+    ['dime', '🙏 Dîme', ['dime', 'dimeAjust']],
+    ['modif', '✏️ Articles et noms', ['article', 'personne', 'fournisseur', 'fusion', 'init']]
+  ];
+  function dateHeure(e) { var d = new Date(e.jour + 'T12:00:00'); return JOURS[d.getDay()].slice(0, 3) + '. ' + d.getDate() + ' ' + MOIS[d.getMonth()] + ' ' + d.getFullYear() + ' · ' + (e.ts || '').slice(11, 16); }
   SCREENS.histo = function () {
-    var list = events.filter(function (e) { return ['annule', 'reglages'].indexOf(e.type) < 0; }).slice().sort(function (a, b) { return a.ts < b.ts ? 1 : -1; });
-    form.lim = form.lim || 60;
+    form.g = form.g || 'tout'; form.q = form.q || ''; form.lim = form.lim || 60;
+    var tous = events.filter(function (e) { return ['annule', 'reglages'].indexOf(e.type) < 0; }).slice().sort(function (a, b) { return a.ts < b.ts ? 1 : -1; });
+    var compte = {}; GROUPES.forEach(function (g) { compte[g[0]] = g[2] ? tous.filter(function (e) { return g[2].indexOf(e.type) >= 0; }).length : tous.length; });
+    var grp = GROUPES.filter(function (g) { return g[0] === form.g; })[0];
+    var q = norm(form.q.trim());
+    var list = tous.filter(function (e) {
+      if (grp[2] && grp[2].indexOf(e.type) < 0) return false;
+      if (q) { var d = describe(e); if (norm(d[1] + ' ' + d[2] + ' ' + (e.par || '') + ' ' + (e.note || '')).indexOf(q) < 0) return false; }
+      return true;
+    });
     var h = '', jour = null;
     list.slice(0, form.lim).forEach(function (e) {
       if (e.jour !== jour) { if (jour) h += '</div>'; jour = e.jour; h += '<div class="daysep">' + dlong(jour) + '</div><div class="list">'; }
       var d = describe(e), ann = S.annules[e.id];
-      h += '<div class="li ' + (ann ? 'struck' : '') + '" data-voir="' + e.id + '" style="cursor:pointer"><span class="ico">' + d[0] + '</span><span class="grow">' + esc(d[1]) + (e.note && e.type === 'comptageCaisse' ? '<div class="muted">' + esc(e.note) + '</div>' : '') + (e.par ? '<div class="muted small">par ' + esc(e.par) + '</div>' : '') + annTxt(ann) + '</span><span class="amt">' + d[2] + '</span><span class="muted">›</span>' +
+      h += '<div class="li ' + (ann ? 'struck' : '') + '" data-voir="' + e.id + '" style="cursor:pointer"><span class="ico">' + d[0] + '</span><span class="grow">' + esc(d[1]) +
+        (e.note && e.type === 'comptageCaisse' ? '<div class="muted">' + esc(e.note) + '</div>' : '') +
+        '<div class="muted small">📅 ' + dateHeure(e) + (e.par ? ' · par ' + esc(e.par) : '') + '</div>' + annTxt(ann) + '</span><span class="amt">' + d[2] + '</span><span class="muted">›</span>' +
         (!ann && e.type !== 'init' ? '<button class="x" data-ann="' + e.id + '" title="Annuler">↩︎</button>' : '') + '</div>';
     });
     if (jour) h += '</div>';
-    if (list.length > form.lim) h += '<button class="btn sec" id="more">Voir plus</button>';
-    html('<div class="info">Touchez une saisie pour voir tout son détail. Une erreur ? Touchez ↩︎ pour l\'annuler, puis refaites-la correctement.</div>' + h);
+    if (!list.length) h = '<div class="card muted" style="text-align:center">Aucune saisie ne correspond.</div>';
+    if (list.length > form.lim) h += '<button class="btn sec" id="more">Voir plus (' + (list.length - form.lim) + ' de plus)</button>';
+    html('<input class="inp search" id="hq" placeholder="🔎 Chercher : nom, article, montant…" autocomplete="off" value="' + esc(form.q) + '">' +
+      '<div class="chips chipsfin" style="margin-bottom:6px">' + GROUPES.filter(function (g) { return g[0] === 'tout' || compte[g[0]]; }).map(function (g) {
+        return '<button class="chip ' + (form.g === g[0] ? 'on' : '') + '" data-g="' + g[0] + '">' + g[1] + ' <span class="muted small">' + compte[g[0]] + '</span></button>';
+      }).join('') + '</div>' +
+      '<div class="muted small" style="margin:6px 4px 0">' + list.length + ' saisie(s)' + (grp[2] ? ' · ' + grp[1].replace(/^\S+ /, '') : '') + (q ? ' · « ' + esc(form.q.trim()) + ' »' : '') +
+      ' — touchez une saisie pour voir son détail, ↩︎ pour l\'annuler.</div>' + h);
+    on('[data-g]', 'click', function (el) { form.g = el.dataset.g; form.lim = 60; render(); });
+    var tq;
+    on('#hq', 'input', function (el) {
+      clearTimeout(tq); tq = setTimeout(function () {
+        form.q = el.value; form.lim = 60; var pos = el.selectionStart; render();
+        var n = $('#hq'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { } }
+      }, 250);
+    });
     on('#more', 'click', function () { form.lim += 100; render(); });
     on('[data-voir]', 'click', function (el) { showDetail(el.dataset.voir); });
     on('[data-ann]', 'click', function (el, ev) {
