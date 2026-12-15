@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.6.1';
+  var VERSION = '1.7.0';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -211,8 +211,8 @@
       });
   }
   function soldeTxt(s, court) {
-    if (Math.round(s) > 0) return '<span class="rouge">' + (court ? 'doit ' : 'Me doit ') + fmt(s) + '</span>';
-    if (Math.round(s) < 0) return '<span class="orange">' + (court ? 'je dois ' : 'Je lui dois ') + fmt(-s) + '</span>';
+    if (Math.round(s) > 0) return '<span class="rouge">' + (court ? 'doit ' : 'Doit à la boutique ') + fmt(s) + '</span>';
+    if (Math.round(s) < 0) return '<span class="orange">' + (court ? 'boutique lui doit ' : 'La boutique lui doit ') + fmt(-s) + '</span>';
     return '<span class="vert">À jour</span>';
   }
 
@@ -319,7 +319,7 @@
       (vierge ? '<div class="info" style="font-size:17px"><b>Bienvenue !</b> Pour commencer, chargez les données de départ : ⚙︎ en haut à droite → « Charger une copie » → choisir le fichier <b>donnees_depart_Mathias.json</b>.<br><button class="btn" id="hStart">Charger les données de départ</button></div>' : '') +
       dimeCard('🙏 Dîme à verser') +
       '<div class="grid2">' +
-      '<button class="card action" id="hCarnet" style="min-height:0;align-items:flex-start"><span class="muted">On me doit</span><span class="mid rouge">' + fmt(S.aEncaisser) + '</span></button>' +
+      '<button class="card action" id="hCarnet" style="min-height:0;align-items:flex-start"><span class="muted">Les clients doivent</span><span class="mid rouge">' + fmt(S.aEncaisser) + '</span></button>' +
       '<button class="card action" id="hCaisse" style="min-height:0;align-items:flex-start"><span class="muted">Argent attendu</span><span class="mid">' + fmt(S.caisse.attendu) + '</span></button></div>' +
       (!dejaCompte ? '<div class="note">⏰ Dernier comptage de l\'argent : ' + (dc ? dlong(dc.jour) : '—') + '. Pensez à compter ce soir.</div>' : '') +
       (R.depart ? '<div class="info">Le prochain comptage du stock sera un <b>comptage de départ</b> (aucune vente calculée).</div>' : '') +
@@ -403,6 +403,19 @@
         h += '<table class="t"><tr><th>Article</th><th class="n">Qté</th></tr>' + e.lignes.map(function (l) { return '<tr><td>' + esc(A(l.art).nom) + '</td><td class="n">' + l.qte + '</td></tr>'; }).join('') + '</table>';
         break;
       case 'comptageStock_': break;
+      case 'paiement':
+      case 'rendu':
+        var dp = S.details[e.id] || { regle: [] };
+        h += kv('Personne', esc(P(e.personne).nom)) + kv('Montant', fmt(e.montant)) + kv(e.type === 'rendu' ? 'Rendu en' : 'Payé en', esc(e.mode || 'Espèces'));
+        if (!ann) {
+          h += '<div style="margin-top:8px"><b>' + (e.type === 'rendu' ? 'Ce que cet argent a soldé :' : 'Ce paiement a réglé :') + '</b></div>';
+          h += dp.regle.length ? dp.regle.map(function (r) {
+            return '<div class="kv"><span>' + esc(r.lignes ? 'Crédit : ' + lignesTxt(r.lignes) : r.txt) + ' <span class="muted small">' + dDu(r.jour) + (r.montant < r.total - 0.5 ? ' (en partie, sur ' + fmt(r.total) + ')' : '') + '</span></span><b>' + fmt(r.montant) + '</b></div>';
+          }).join('') : '<div class="muted small">Rien n\'était dû à ce moment-là.</div>';
+          if (dp.surplus > 0.5) h += '<div class="kv"><span>' + (e.type === 'rendu' ? 'Donné en plus' : (dp.surplusType === 'rendre' ? 'Surplus à lui rendre' : 'Surplus gardé en avance')) + '</span><b class="orange">' + fmt(dp.surplus) + '</b></div>';
+        }
+        if (e.note) h += kv('Note', esc(e.note));
+        break;
       case 'init':
         h += '<div class="muted">Situation reprise du fichier Excel au 03/11/2026 : articles, carnet, caisse, dîme et épargne de départ.</div>';
         break;
@@ -457,18 +470,33 @@
   SCREENS.paiement = function () {
     if (!form.p && cur.p.personne) form.p = cur.p.personne;
     var p = form.p ? P(form.p) : null;
+    form.surplus = form.surplus || 'avance';
+    var du = p ? Math.max(Math.round(p.solde), 0) : 0;
     html(dateChip() + '<label class="lab" style="margin-top:0">Qui a payé ?</label>' + personPicker('p', function (x) { return x.solde > 0; }) +
       (p ? '<label class="lab">Combien ?</label><div class="row"><input class="inp grow" id="mt" inputmode="numeric" placeholder="Montant">' +
-        (p.solde > 0 ? '<button class="chip" id="tout">Tout : ' + fmt(p.solde) + '</button>' : '') + '</div>' +
+        (du > 0 ? '<button class="chip" id="tout">Tout : ' + fmt(du) + '</button>' : '') + '</div>' +
+        '<div id="surplusBox" class="note hidden"><b id="surplusTxt"></b><div class="chips" style="margin-top:8px">' +
+        '<button class="chip ' + (form.surplus === 'avance' ? 'on' : '') + '" data-sur="avance">C\'est une avance (déduite de ses prochains achats)</button>' +
+        '<button class="chip ' + (form.surplus === 'rendre' ? 'on' : '') + '" data-sur="rendre">La boutique doit le lui rendre</button></div></div>' +
         '<label class="lab">Payé comment ?</label>' + modeChips('mode') +
         '<div class="sticky"><button class="btn" id="ok">Enregistrer le paiement</button></div>' : ''));
     bindDate(); bindPersonPicker('p'); bindModes();
-    on('#tout', 'click', function () { $('#mt').value = Math.round(p.solde); });
+    function majSurplus() {
+      var m = num(($('#mt') || {}).value), box = $('#surplusBox'); if (!box) return;
+      var sur = m ? Math.round(m - du) : 0;
+      box.classList.toggle('hidden', !(sur > 0));
+      if (sur > 0) $('#surplusTxt').textContent = 'C\'est ' + fmt(sur) + ' de plus que ce que ' + p.nom + ' doit' + (du ? ' (' + fmt(du) + ')' : '') + '. Ce surplus :';
+    }
+    on('#mt', 'input', majSurplus);
+    on('[data-sur]', 'click', function (el) { form.surplus = el.dataset.sur; $$('[data-sur]').forEach(function (x) { x.classList.toggle('on', x === el); }); });
+    on('#tout', 'click', function () { $('#mt').value = du; majSurplus(); });
     on('#ok', 'click', function () {
       var m = num($('#mt').value); if (!m || m <= 0) return $('#mt').focus();
-      addEvent({ type: 'paiement', personne: form.p, montant: m, mode: form.mode }, form.jour);
+      var ev = { type: 'paiement', personne: form.p, montant: m, mode: form.mode };
+      if (m > du + 0.5) ev.surplus = form.surplus;
+      addEvent(ev, form.jour);
       var reste = P(form.p).solde;
-      saved(p.nom + ' a payé ' + fmt(m) + (reste > 0 ? ' — reste ' + fmt(reste) : ' — à jour'));
+      saved(p.nom + ' a payé ' + fmt(m) + (reste > 0.5 ? ' — reste ' + fmt(reste) : reste < -0.5 ? ' — ' + (ev.surplus === 'rendre' ? 'à lui rendre ' : 'avance ') + fmt(-reste) : ' — à jour'));
     });
   };
 
@@ -690,10 +718,10 @@
     var ajour = ps.filter(function (p) { return Math.round(p.solde) === 0; }).sort(function (a, b) { return a.nom.localeCompare(b.nom); });
     var fs = Object.keys(S.fournisseurs).map(F).filter(function (f) { return Math.round(f.dette) > 0; });
     function rows(list) { return list.map(function (p) { return '<button class="li" data-p="' + p.id + '" data-q="' + esc(p.nom) + '"><span class="grow"><b>' + esc(p.nom) + '</b></span>' + '<span class="amt">' + soldeTxt(p.solde, true) + '</span><span>›</span></button>'; }).join(''); }
-    html('<div class="grid2"><div class="card"><h2>On me doit</h2><div class="mid rouge">' + fmt(S.aEncaisser) + '</div></div><div class="card"><h2>Je dois</h2><div class="mid orange">' + fmt(S.aRendre + S.detteFourn) + '</div></div></div>' +
+    html('<div class="grid2"><div class="card"><h2>Ils doivent à la boutique</h2><div class="mid rouge">' + fmt(S.aEncaisser) + '</div></div><div class="card"><h2>La boutique doit</h2><div class="mid orange">' + fmt(S.aRendre + S.detteFourn) + '</div></div></div>' +
       '<input class="inp search" id="cs" placeholder="🔎 Chercher un nom…" autocomplete="off">' +
-      (doivent.length ? '<div class="daysep">Ils me doivent (' + doivent.length + ')</div><div class="list">' + rows(doivent) + '</div>' : '') +
-      (dois.length ? '<div class="daysep">Je leur dois (' + dois.length + ')</div><div class="list">' + rows(dois) + '</div>' : '') +
+      (doivent.length ? '<div class="daysep">Ils doivent à la boutique (' + doivent.length + ')</div><div class="list">' + rows(doivent) + '</div>' : '') +
+      (dois.length ? '<div class="daysep">La boutique leur doit (' + dois.length + ')</div><div class="list">' + rows(dois) + '</div>' : '') +
       (fs.length ? '<div class="daysep">Fournisseurs à payer</div><div class="list">' + fs.map(function (f) { return '<button class="li" data-fp="' + f.id + '"><span class="grow"><b>' + esc(f.nom) + '</b></span><span class="amt orange">' + fmt(f.dette) + '</span><span>›</span></button>'; }).join('') + '</div>' : '') +
       '<div class="daysep">À jour (' + ajour.length + ')</div><div class="list">' + rows(ajour) + '</div>' +
       '<button class="btn sec" id="np">＋ Nouvelle personne</button>');
@@ -702,45 +730,76 @@
     on('[data-fp]', 'click', function () { go('money', { kind: 'fournisseur' }); });
     on('#np', 'click', function () { newPersonSheet('', function (id) { go('personne', { id: id }); }); });
   };
+  function lignesTxt(ls) { return ls.map(function (l) { return l.qte + ' ' + A(l.art).nom; }).join(', '); }
+  function dLe(j) { return j === today() ? 'aujourd\'hui' : 'le ' + dshort(j); }
+  function dDu(j) { return j === today() ? 'd\'aujourd\'hui' : 'du ' + dshort(j); }
+  function reglTxt(r) {
+    if (r.kind === 'paiement') return '✔ Payé ' + fmt(r.montant) + ' ' + dLe(r.jour) + (r.mode ? ' (' + r.mode + ')' : '');
+    if (r.kind === 'rendu') return '✔ Rendu ' + fmt(r.montant) + ' ' + dLe(r.jour) + (r.mode ? ' (' + r.mode + ')' : '');
+    if (r.kind === 'compense') return '⇄ ' + fmt(r.montant) + ' déduits de « ' + (r.avec.lignes ? 'crédit : ' + lignesTxt(r.avec.lignes) : r.avec.txt) + ' » ' + dDu(r.avec.jour);
+    return '';
+  }
+  // Relevé de compte : chaque opération avec le solde après
+  function releve(p) {
+    var ops = p.histo.slice().sort(function (x, y) { return x.ts < y.ts ? -1 : x.ts > y.ts ? 1 : 0; });
+    var solde = 0;
+    ops = ops.map(function (h) {
+      solde += h.m;
+      return { h: h, apres: solde };
+    });
+    return ops;
+  }
+  function soldeCourt(v) { v = Math.round(v); return v > 0 ? '<span class="rouge">doit ' + fmt(v) + '</span>' : v < 0 ? '<span class="orange">avance ' + fmt(-v) + '</span>' : '<span class="vert">0</span>'; }
   SCREENS.personne = function () {
-    var p = P(cur.p.id), s = Math.round(p.solde);
-    var histo = p.histo.slice().reverse();
+    var p = P(cur.p.id), s = Math.round(p.solde), nom = esc(p.nom);
+    var ops = releve(p);
+    var pris = 0, paye = 0;
+    p.histo.forEach(function (h) { if (h.m > 0) pris += h.m; else paye -= h.m; });
     function openList(list) {
-      return '<div class="list">' + list.slice().reverse().map(function (x) {
+      return '<div class="list">' + list.map(function (x) {
         var det = x.lignes ? x.lignes.map(function (l) { return esc(l.qte + ' × ' + A(l.art).nom) + ' <span class="muted">à ' + fmt(l.prix) + '</span>'; }).join('<br>') : '';
-        var partiel = x.reste < x.montant - 0.5;
-        return '<div class="li" style="align-items:flex-start"><span class="grow"><b style="font-size:15px">' + esc(x.txt) + '</b>' +
+        var regl = (x.regl || []).map(function (r) { return '<div class="small vert">' + esc(reglTxt(r)) + '</div>'; }).join('');
+        return '<div class="li" style="align-items:flex-start"><span class="grow"><b style="font-size:15px">' + esc(x.txt) + '</b> <span class="muted small">· ' + dshort(x.jour) + '</span>' +
           (det ? '<div style="font-size:15px;margin-top:2px">' + det + '</div>' : '') +
-          '<div class="muted">' + dshort(x.jour) + (partiel ? ' · déjà payé ' + fmt(x.montant - x.reste) + ' sur ' + fmt(x.montant) : '') + '</div></span>' +
-          '<span class="amt">' + fmt(x.reste) + '</span></div>';
+          (regl ? '<div class="small" style="margin-top:4px">Montant : ' + fmt(x.montant) + '</div>' + regl : '') +
+          '</span><span style="text-align:right"><span class="muted small">' + (regl ? 'Reste' : 'Montant') + '</span><br><span class="amt">' + fmt(x.reste) + '</span></span></div>';
       }).join('') + '</div>';
     }
-    var tD = p.dettes.reduce(function (s2, x) { return s2 + x.reste; }, 0), tA = p.avoirs.reduce(function (s2, x) { return s2 + x.reste; }, 0);
-    var detail = '';
-    if (p.dettes.length) detail += '<div class="daysep">🔴 Ce qu\'il me doit encore — ' + fmt(tD) + '</div>' + openList(p.dettes);
-    if (p.avoirs.length) detail += '<div class="daysep">🟠 Ce que je lui dois encore — ' + fmt(tA) + '</div>' + openList(p.avoirs);
-    if (p.dettes.length && p.avoirs.length) detail += '<div class="info">Différence : ' + (s > 0 ? 'il me doit ' + fmt(s) : s < 0 ? 'je lui dois ' + fmt(-s) : 'on est quittes') + ' (' + fmt(tD) + ' − ' + fmt(tA) + ')</div>';
-    html('<div class="card" style="text-align:center"><div class="muted">' + (s > 0 ? 'Me doit' : s < 0 ? 'Je lui dois' : 'Solde') + '</div><div class="big ' + (s > 0 ? 'rouge' : s < 0 ? 'orange' : 'vert') + '">' + (s === 0 ? 'À jour ✅' : fmt(Math.abs(s))) + '</div></div>' +
-      '<div class="grid2">' +
-      (s > 0 ? '<button class="action" data-a="paiement"><span class="ico">💵</span>Il a payé</button>' : '<button class="action" data-a="rendu"><span class="ico">📤</span>Je lui ai rendu</button>') +
-      '<button class="action" data-a="credit"><span class="ico">📝</span>Vente à crédit</button></div>' +
-      detail +
-      '<div class="list" style="margin-top:12px">' +
+    var tD = p.dettes.reduce(function (a2, x) { return a2 + x.reste; }, 0), tA = p.avoirs.reduce(function (a2, x) { return a2 + x.reste; }, 0);
+    var h = '<div class="card" style="text-align:center">' +
+      (s > 0 ? '<div class="muted">' + nom + ' doit à la boutique</div><div class="big rouge">' + fmt(s) + '</div>' :
+        s < 0 ? '<div class="muted">La boutique doit à ' + nom + '</div><div class="big orange">' + fmt(-s) + '</div>' :
+          '<div class="muted">' + nom + '</div><div class="big vert">À jour ✅</div><div class="muted small">Personne ne doit rien à personne.</div>') +
+      (p.histo.length ? '<div class="small muted" style="margin-top:6px">Au total : a pris ' + fmt(pris) + ' · a payé ' + fmt(paye) + '</div>' : '') + '</div>';
+    h += '<div class="grid2">' +
+      (s >= 0 ? '<button class="action" data-a="paiement"><span class="ico">💵</span>' + nom + ' a payé</button>' : '<button class="action" data-a="rendu"><span class="ico">📤</span>La boutique lui a rendu</button>') +
+      '<button class="action" data-a="credit"><span class="ico">📝</span>Vente à crédit</button></div>';
+    if (p.dettes.length) h += '<div class="daysep">🔴 Ce que ' + nom + ' doit encore — ' + fmt(tD) + '</div>' + openList(p.dettes);
+    if (p.avoirs.length) h += '<div class="daysep">🟠 Ce que la boutique doit à ' + nom + ' — ' + fmt(tA) + '</div>' + openList(p.avoirs);
+    h += '<div class="list" style="margin-top:12px">' +
       (s > 0 ? '<button class="li" id="rappel"><span class="ico">📲</span><span class="grow">Envoyer un rappel WhatsApp</span></button>' : '') +
-      '<button class="li" data-a="pret"><span class="ico">🤝</span><span class="grow">Je lui ai prêté de l\'argent</span></button>' +
-      '<button class="li" data-a="garde"><span class="ico">📥</span><span class="grow">Il m\'a remis de l\'argent (à rendre)</span></button>' +
-      (s > 0 ? '<button class="li" data-a="rendu"><span class="ico">📤</span><span class="grow">Je lui ai rendu de l\'argent</span></button>' : '<button class="li" data-a="paiement"><span class="ico">💵</span><span class="grow">Il m\'a payé</span></button>') +
-      '<button class="li" id="edit"><span class="ico">✏️</span><span class="grow">Modifier le nom / corriger le solde</span></button></div>' +
-      '<div class="daysep">Tout l\'historique</div><div class="list">' + (histo.length ? histo.map(function (h) {
-        var ht = h.lignes ? 'A pris à crédit : ' + h.lignes.map(function (l) { return l.qte + ' ' + A(l.art).nom; }).join(', ') : h.txt;
-        return '<div class="li"><span class="grow">' + esc(ht) + '<div class="muted">' + dshort(h.jour) + '</div></span><span class="amt ' + (h.m > 0 ? 'rouge' : 'vert') + '">' + (h.m > 0 ? '+' : '') + fmt(h.m) + '</span></div>';
-      }).join('') : '<div class="li muted">Rien pour l\'instant</div>') + '</div>');
+      '<button class="li" data-a="pret"><span class="ico">🤝</span><span class="grow">La boutique lui a prêté de l\'argent</span></button>' +
+      '<button class="li" data-a="garde"><span class="ico">📥</span><span class="grow">' + nom + ' a remis de l\'argent à garder / à rendre</span></button>' +
+      (s >= 0 ? '<button class="li" data-a="rendu"><span class="ico">📤</span><span class="grow">La boutique lui a rendu de l\'argent</span></button>' : '<button class="li" data-a="paiement"><span class="ico">💵</span><span class="grow">' + nom + ' a payé</span></button>') +
+      '<button class="li" id="edit"><span class="ico">✏️</span><span class="grow">Modifier le nom / corriger le solde</span></button></div>';
+    h += '<div class="daysep">📒 Relevé de compte</div><div class="muted small" style="margin:-2px 4px 6px">Toutes les opérations, la plus récente en haut, avec le solde après chacune (« doit » = doit à la boutique, « avance » = la boutique lui doit).</div>';
+    h += '<div class="list">' + (ops.length ? ops.slice().reverse().map(function (o) {
+      var x = o.h, txt = x.lignes ? 'Crédit : ' + lignesTxt(x.lignes) : x.txt;
+      return '<div class="li"' + (x.id ? ' data-voir="' + x.id + '" style="cursor:pointer"' : '') + '><span class="grow" style="font-size:15px">' + esc(txt) + '<div class="muted small">' + dshort(x.jour) + ' · solde après : ' + soldeCourt(o.apres) + '</div></span>' +
+        '<span class="amt ' + (x.m > 0 ? 'rouge' : 'vert') + '">' + (x.m > 0 ? '+' : '−') + fmt(Math.abs(x.m)) + '</span></div>';
+    }).join('') : '<div class="li muted">Aucune opération</div>') + '</div>';
+    html(h);
+    on('[data-voir]', 'click', function (el) { showDetail(el.dataset.voir); });
     on('[data-a]', 'click', function (el) {
-      var a = el.dataset.a;
-      if (a === 'credit' || a === 'paiement') go(a, { personne: p.id }); else go('money', { kind: a, personne: p.id });
+      var k = el.dataset.a;
+      if (k === 'credit' || k === 'paiement') go(k, { personne: p.id }); else go('money', { kind: k, personne: p.id });
     });
     on('#rappel', 'click', function () {
-      var lst = p.dettes.map(function (x) { return '- ' + dshort(x.jour) + ' : ' + (x.lignes ? x.lignes.map(function (l) { return l.qte + ' ' + A(l.art).nom; }).join(', ') : x.txt.replace('A pris à crédit : ', '')) + ' = ' + fmt(x.reste); }).join('\n');
+      var lst = p.dettes.map(function (x) {
+        var quoi = x.lignes ? lignesTxt(x.lignes) : x.txt;
+        var deja = x.montant - x.reste;
+        return '- ' + dshort(x.jour) + ' : ' + quoi + (deja > 0.5 ? ' (' + fmt(x.montant) + ', déjà payé ' + fmt(deja) + ') → reste ' + fmt(x.reste) : ' = ' + fmt(x.reste));
+      }).join('\n');
       var txt = 'Bonjour ' + p.nom + ', petit rappel de la boutique de Mathias :\n' + lst + '\nTotal à payer : ' + fmt(p.solde) + '.\nMerci et que Dieu vous bénisse !';
       window.open((p.tel ? 'https://wa.me/' + p.tel.replace(/\D/g, '') : 'https://wa.me/') + '?text=' + encodeURIComponent(txt), '_blank');
     });
@@ -981,9 +1040,9 @@
       '<div class="card"><h2>La boutique aujourd\'hui</h2>' +
       '<div class="kv"><span>Argent attendu (espèces + Wave + OM)</span><b>' + fmt(S.caisse.attendu) + '</b></div>' +
       '<div class="kv"><span>Valeur du stock</span><b>' + fmt(S.valeurStock) + '</b></div>' +
-      '<div class="kv"><span>On me doit</span><b class="rouge">' + fmt(S.aEncaisser) + '</b></div>' +
-      '<div class="kv"><span>Je dois aux personnes</span><b class="orange">' + fmt(S.aRendre) + '</b></div>' +
-      '<div class="kv"><span>Je dois aux fournisseurs</span><b class="orange">' + fmt(S.detteFourn) + '</b></div>' +
+      '<div class="kv"><span>Les clients doivent à la boutique</span><b class="rouge">' + fmt(S.aEncaisser) + '</b></div>' +
+      '<div class="kv"><span>La boutique doit à des personnes</span><b class="orange">' + fmt(S.aRendre) + '</b></div>' +
+      '<div class="kv"><span>La boutique doit aux fournisseurs</span><b class="orange">' + fmt(S.detteFourn) + '</b></div>' +
       '<div class="kv"><span>Épargne mise de côté</span>' + (form.voirEp ? '<b>' + fmt(S.epargne) + '</b>' : '<button class="chip" id="voirEp">•••••  Afficher</button>') + '</div></div>' +
       '<button class="btn sec" id="histo">📜 Toutes mes saisies</button>');
     on('[data-per]', 'click', function (el) { form.per = el.dataset.per; render(); });

@@ -53,13 +53,29 @@
       p.dettes.forEach(function (x) { a += x.reste; }); p.avoirs.forEach(function (x) { b += x.reste; });
       p.solde = a - b;
     }
-    // paie les éléments les plus anciens d'abord ; renvoie ce qui dépasse
-    function consume(list, montant) {
-      for (var i = 0; i < list.length && montant > 0; i++) {
+    // Règle les éléments les plus anciens d'abord, en notant sur chacun qui l'a réglé.
+    // Renvoie { reste: ce qui dépasse, regle: [ce qui a été réglé] }
+    function consume(list, montant, src) {
+      var regle = [];
+      for (var i = 0; i < list.length && montant > 0.0001; i++) {
         var t = Math.min(list[i].reste, montant); list[i].reste -= t; montant -= t;
+        if (src) { list[i].regl = list[i].regl || []; list[i].regl.push({ jour: src.jour, kind: src.kind, mode: src.mode, montant: t, id: src.id }); }
+        regle.push({ jour: list[i].jour, txt: list[i].txt, lignes: list[i].lignes, montant: t, total: list[i].montant });
       }
       for (var j = list.length - 1; j >= 0; j--) if (list[j].reste <= 0.0001) list.splice(j, 1);
-      return montant;
+      return { reste: montant, regle: regle };
+    }
+    // Quand la personne doit à la boutique ET que la boutique lui doit, on compense (plus anciens d'abord).
+    function compenser(p, e) {
+      while (p.dettes.length && p.avoirs.length) {
+        var d = p.dettes[0], a = p.avoirs[0], t = Math.min(d.reste, a.reste);
+        d.regl = d.regl || []; a.regl = a.regl || [];
+        d.regl.push({ jour: e.jour, kind: 'compense', montant: t, avec: { txt: a.txt, jour: a.jour } });
+        a.regl.push({ jour: e.jour, kind: 'compense', montant: t, avec: { txt: d.txt, jour: d.jour, lignes: d.lignes } });
+        d.reste -= t; a.reste -= t;
+        if (d.reste <= 0.0001) p.dettes.shift();
+        if (a.reste <= 0.0001) p.avoirs.shift();
+      }
     }
     function item(e, txt, m, extra) { var o = { jour: e.jour, ts: e.ts, txt: txt, montant: m, reste: m, id: e.id }; if (extra) for (var k in extra) o[k] = extra[k]; return o; }
     function use(id) { S.usage[id] = (S.usage[id] || 0) + 1; }
@@ -107,7 +123,7 @@
               (x.m > 0 ? np.dettes : np.avoirs).push(o);
               np.histo.push({ ts: e.ts, jour: x.jour, txt: x.txt + ' (repris de l\'Excel)', m: x.m });
             });
-            recalc(np); S.personnes[p.id] = np;
+            compenser(np, e); recalc(np); S.personnes[p.id] = np;
           });
           (e.fournisseurs || []).forEach(function (f) { S.fournisseurs[f.id] = { id: f.id, nom: f.nom, dette: f.dette || 0 }; });
           var c = e.caisse || { esp: 0, wave: 0, om: 0 };
@@ -174,35 +190,41 @@
           });
           useP(e.personne);
           if (totc > 0) p.dettes.push(item(e, 'A pris à crédit', totc, { lignes: e.lignes.map(function (l) { return { art: l.art, nom: (art(l.art) || {}).nom, qte: l.qte, prix: l.prix }; }) }));
-          recalc(p);
+          compenser(p, e); recalc(p);
           p.histo.push({ ts: e.ts, jour: e.jour, txt: 'A pris à crédit : ' + noms.join(', '), m: totc, id: e.id, lignes: e.lignes });
           break;
 
         case 'paiement':
           var pp = pers(e.personne); useP(e.personne);
-          var trop = consume(pp.dettes, e.montant); if (trop > 0) pp.avoirs.push(item(e, 'A payé en trop', trop)); recalc(pp);
+          var rp = consume(pp.dettes, e.montant, { jour: e.jour, kind: 'paiement', mode: e.mode || 'Espèces', id: e.id });
+          if (rp.reste > 0.0001) pp.avoirs.push(item(e, e.surplus === 'rendre' ? 'A payé en trop (à lui rendre)' : 'Avance (a payé en trop)', rp.reste, { avance: e.surplus !== 'rendre' }));
+          S.details[e.id] = { regle: rp.regle, surplus: rp.reste, surplusType: e.surplus || 'avance' };
+          compenser(pp, e); recalc(pp);
           pp.histo.push({ ts: e.ts, jour: e.jour, txt: 'A payé (' + (e.mode || 'Espèces') + ')', m: -e.montant, id: e.id });
           cashIn(e, e.montant, 'Paiement de ' + pp.nom);
           break;
 
         case 'pret':
           var pr = pers(e.personne); useP(e.personne);
-          pr.dettes.push(item(e, 'Je lui ai prêté de l\'argent' + (e.note ? ' — ' + e.note : ''), e.montant)); recalc(pr);
-          pr.histo.push({ ts: e.ts, jour: e.jour, txt: 'Je lui ai prêté / donné de l\'argent' + (e.note ? ' — ' + e.note : ''), m: e.montant, id: e.id });
+          pr.dettes.push(item(e, 'Prêt d\'argent' + (e.note ? ' — ' + e.note : ''), e.montant)); compenser(pr, e); recalc(pr);
+          pr.histo.push({ ts: e.ts, jour: e.jour, txt: 'Prêt d\'argent de la boutique' + (e.note ? ' — ' + e.note : ''), m: e.montant, id: e.id });
           cashOut(e, e.montant, 'Prêt à ' + pr.nom);
           break;
 
         case 'garde':
           var pg = pers(e.personne); useP(e.personne);
-          pg.avoirs.push(item(e, 'M\'a remis de l\'argent (à lui rendre)' + (e.note ? ' — ' + e.note : ''), e.montant)); recalc(pg);
-          pg.histo.push({ ts: e.ts, jour: e.jour, txt: 'M\'a remis de l\'argent (à lui rendre)' + (e.note ? ' — ' + e.note : ''), m: -e.montant, id: e.id });
+          pg.avoirs.push(item(e, 'Argent remis à la boutique (à lui rendre)' + (e.note ? ' — ' + e.note : ''), e.montant)); compenser(pg, e); recalc(pg);
+          pg.histo.push({ ts: e.ts, jour: e.jour, txt: 'A remis de l\'argent à la boutique (à lui rendre) (' + (e.mode || 'Espèces') + ')' + (e.note ? ' — ' + e.note : ''), m: -e.montant, id: e.id });
           cashIn(e, e.montant, 'Argent reçu de ' + pg.nom);
           break;
 
         case 'rendu':
           var prd = pers(e.personne); useP(e.personne);
-          var tropR = consume(prd.avoirs, e.montant); if (tropR > 0) prd.dettes.push(item(e, 'Je lui ai donné de l\'argent', tropR)); recalc(prd);
-          prd.histo.push({ ts: e.ts, jour: e.jour, txt: 'Je lui ai rendu / remis de l\'argent' + (e.note ? ' — ' + e.note : ''), m: e.montant, id: e.id });
+          var rr = consume(prd.avoirs, e.montant, { jour: e.jour, kind: 'rendu', mode: e.mode || 'Espèces', id: e.id });
+          if (rr.reste > 0.0001) prd.dettes.push(item(e, 'Argent donné en plus de ce qui lui était dû', rr.reste));
+          S.details[e.id] = { regle: rr.regle, surplus: rr.reste };
+          compenser(prd, e); recalc(prd);
+          prd.histo.push({ ts: e.ts, jour: e.jour, txt: 'La boutique lui a rendu de l\'argent (' + (e.mode || 'Espèces') + ')' + (e.note ? ' — ' + e.note : ''), m: e.montant, id: e.id });
           cashOut(e, e.montant, 'Rendu à ' + prd.nom);
           break;
 
