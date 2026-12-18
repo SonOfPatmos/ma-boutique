@@ -32,7 +32,7 @@
       taux: 0.10, base: 'marge',
       dimeDepart: 0, dimeVersee: 0, epargne: 0,
       caisse: { dernier: null, attendu: 0, depuis: { entrees: 0, sorties: 0, ventes: 0 } },
-      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [], details: {}, fusions: [], comptages: [],
+      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [], details: {}, fusions: [], comptages: [], groupes: {},
       usage: {}, usagePers: {}, derniereDate: null, annules: annules
     };
 
@@ -59,7 +59,7 @@
       var regle = [];
       for (var i = 0; i < list.length && montant > 0.0001; i++) {
         var t = Math.min(list[i].reste, montant); list[i].reste -= t; montant -= t;
-        if (src) { list[i].regl = list[i].regl || []; list[i].regl.push({ jour: src.jour, kind: src.kind, mode: src.mode, montant: t, id: src.id }); }
+        if (src) { list[i].regl = list[i].regl || []; list[i].regl.push({ jour: src.jour, kind: src.kind, mode: src.mode, montant: t, id: src.id, payeur: src.payeur }); }
         regle.push({ jour: list[i].jour, txt: list[i].txt, lignes: list[i].lignes, montant: t, total: list[i].montant });
       }
       for (var j = list.length - 1; j >= 0; j--) if (list[j].reste <= 0.0001) list.splice(j, 1);
@@ -155,6 +155,11 @@
           if (e.art.cmup !== undefined && !a0.cmup) a0.cmup = e.art.cmup;
           break;
 
+        case 'groupe':
+          var g0 = S.groupes[e.g.id] || (S.groupes[e.g.id] = { id: e.g.id, nom: '', membres: [], archive: false });
+          ['nom', 'membres', 'archive'].forEach(function (k) { if (e.g[k] !== undefined) g0[k] = e.g[k]; });
+          break;
+
         case 'personne':
           var p0 = pers(e.p.id);
           ['nom', 'tel', 'archive'].forEach(function (k) { if (e.p[k] !== undefined) p0[k] = e.p[k]; });
@@ -196,12 +201,13 @@
 
         case 'paiement':
           var pp = pers(e.personne); useP(e.personne);
-          var rp = consume(pp.dettes, e.montant, { jour: e.jour, kind: 'paiement', mode: e.mode || 'Espèces', id: e.id });
+          var payeurNom = e.payeur && e.payeur !== e.personne ? pers(e.payeur).nom : null;
+          var rp = consume(pp.dettes, e.montant, { jour: e.jour, kind: 'paiement', mode: e.mode || 'Espèces', id: e.id, payeur: payeurNom });
           if (rp.reste > 0.0001) pp.avoirs.push(item(e, e.surplus === 'rendre' ? 'A payé en trop (à lui rendre)' : 'Avance (a payé en trop)', rp.reste, { avance: e.surplus !== 'rendre' }));
           S.details[e.id] = { regle: rp.regle, surplus: rp.reste, surplusType: e.surplus || 'avance' };
           compenser(pp, e); recalc(pp);
-          pp.histo.push({ ts: e.ts, jour: e.jour, txt: 'A payé (' + (e.mode || 'Espèces') + ')', m: -e.montant, id: e.id });
-          cashIn(e, e.montant, 'Paiement de ' + pp.nom);
+          pp.histo.push({ ts: e.ts, jour: e.jour, txt: (payeurNom ? 'Payé par ' + payeurNom : 'A payé') + ' (' + (e.mode || 'Espèces') + ')', m: -e.montant, id: e.id });
+          cashIn(e, e.montant, 'Paiement de ' + pp.nom + (payeurNom ? ' (par ' + payeurNom + ')' : ''));
           break;
 
         case 'pret':

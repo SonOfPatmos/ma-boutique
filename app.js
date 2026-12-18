@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.9.0';
+  var VERSION = '1.10.0';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -48,7 +48,8 @@
     switch (e.type) {
       case 'init': return ['📂', 'Départ : données reprises du fichier Excel', ''];
       case 'credit': return ['📝', 'Crédit — ' + P(e.personne).nom + ' : ' + lignes(e.lignes), fmt(e.lignes.reduce(function (s, l) { return s + l.qte * l.prix; }, 0))];
-      case 'paiement': return ['💵', P(e.personne).nom + ' a payé' + m, fmt(e.montant)];
+      case 'paiement': return ['💵', P(e.personne).nom + (e.payeur && e.payeur !== e.personne ? ' — payé par ' + P(e.payeur).nom : ' a payé') + m, fmt(e.montant)];
+      case 'groupe': return ['👥', 'Groupe « ' + (e.g.nom || '') + ' »' + (e.g.archive ? ' supprimé' : ''), ''];
       case 'achat': return ['🛒', 'Achat' + (e.fournisseur ? ' chez ' + F(e.fournisseur).nom : '') + ' : ' + lignes(e.lignes), fmt(e.lignes.reduce(function (s, l) { return s + l.montant; }, 0))];
       case 'comptageStock': return ['🔢', (e.depart ? 'Comptage de départ' : 'Comptage du stock') + ' (' + Object.keys(e.comptes).length + ' articles)', ''];
       case 'comptageCaisse': return ['💰', 'Comptage de l\'argent', fmt((e.esp || 0) + (e.wave || 0) + (e.om || 0))];
@@ -78,8 +79,8 @@
   var view = document.getElementById('view');
   var cur = { name: 'home', p: {} };
   var form = {};
-  var TITLES = { home: 'Ma Boutique', credit: 'Vente à crédit', paiement: 'On m\'a payé', achat: 'J\'ai acheté', compter: 'Je compte', autre: 'Autre', money: '', perte: 'Casse / maison', carnet: 'Carnet', personne: '', articles: 'Articles', article: 'Article', bilan: 'Bilan et dîme', dime: 'Verser la dîme', histo: 'Mes saisies', reglages: 'Réglages', caisse: 'Argent attendu', ventes: 'Ventes au comptant' };
-  var TAB = { home: 'home', carnet: 'carnet', personne: 'carnet', articles: 'articles', article: 'articles', bilan: 'bilan', dime: 'bilan', caisse: 'home', ventes: 'bilan' };
+  var TITLES = { home: 'Ma Boutique', credit: 'Vente à crédit', paiement: 'On m\'a payé', achat: 'J\'ai acheté', compter: 'Je compte', autre: 'Autre', money: '', perte: 'Casse / maison', carnet: 'Carnet', personne: '', articles: 'Articles', article: 'Article', bilan: 'Bilan et dîme', dime: 'Verser la dîme', histo: 'Mes saisies', reglages: 'Réglages', caisse: 'Argent attendu', ventes: 'Ventes au comptant', multi: '' };
+  var TAB = { home: 'home', carnet: 'carnet', personne: 'carnet', articles: 'articles', article: 'articles', bilan: 'bilan', dime: 'bilan', caisse: 'home', ventes: 'bilan', multi: 'carnet' };
   function go(name, p, replace) {
     cur = { name: name, p: p || {} }; form = {};
     var st = { name: name, p: cur.p };
@@ -102,6 +103,7 @@
     var t = TITLES[cur.name];
     if (cur.name === 'personne') t = P(cur.p.id).nom;
     if (cur.name === 'money') t = MONEY[cur.p.kind].titre;
+    if (cur.name === 'multi') t = cur.p.mode === 'rappel' ? 'Rappel pour plusieurs' : 'Paiement pour plusieurs';
     document.getElementById('title').textContent = t || 'Ma Boutique';
     document.getElementById('btnBack').style.visibility = cur.name === 'home' ? 'hidden' : 'visible';
     var tab = TAB[cur.name];
@@ -722,6 +724,7 @@
     var fs = Object.keys(S.fournisseurs).map(F).filter(function (f) { return Math.round(f.dette) > 0; });
     function rows(list) { return list.map(function (p) { return '<button class="li" data-p="' + p.id + '" data-q="' + esc(p.nom) + '"><span class="grow"><b>' + esc(p.nom) + '</b></span>' + '<span class="amt">' + soldeTxt(p.solde, true) + '</span><span>›</span></button>'; }).join(''); }
     html('<div class="grid2"><div class="card"><h2>Ils doivent à la boutique</h2><div class="mid rouge">' + fmt(S.aEncaisser) + '</div></div><div class="card"><h2>La boutique doit</h2><div class="mid orange">' + fmt(S.aRendre + S.detteFourn) + '</div></div></div>' +
+      '<div class="grid2" style="margin-bottom:10px"><button class="btn light" style="margin:0;font-size:16px;padding:12px" id="cmPay">👥 Paiement pour plusieurs</button><button class="btn light" style="margin:0;font-size:16px;padding:12px" id="cmRap">📨 Rappel pour plusieurs</button></div>' +
       '<input class="inp search" id="cs" placeholder="🔎 Chercher un nom…" autocomplete="off">' +
       (doivent.length ? '<div class="daysep">Ils doivent à la boutique (' + doivent.length + ')</div><div class="list">' + rows(doivent) + '</div>' : '') +
       (dois.length ? '<div class="daysep">La boutique leur doit (' + dois.length + ')</div><div class="list">' + rows(dois) + '</div>' : '') +
@@ -732,12 +735,22 @@
     on('[data-p]', 'click', function (el) { go('personne', { id: el.dataset.p }); });
     on('[data-fp]', 'click', function () { go('money', { kind: 'fournisseur' }); });
     on('#np', 'click', function () { newPersonSheet('', function (id) { go('personne', { id: id }); }); });
+    on('#cmPay', 'click', function () { go('multi', { mode: 'paiement' }); });
+    on('#cmRap', 'click', function () { go('multi', { mode: 'rappel' }); });
   };
+  function rappelLignes(p) {
+    return p.dettes.map(function (x) {
+      var quoi = x.lignes ? lignesTxt(x.lignes) : x.txt;
+      var deja = x.montant - x.reste;
+      return '- ' + dshort(x.jour) + ' : ' + quoi + (deja > 0.5 ? ' (' + fmt(x.montant) + ', déjà payé ' + fmt(deja) + ') → reste ' + fmt(x.reste) : ' = ' + fmt(x.reste));
+    }).join('\n');
+  }
+  function envoyerWA(p, txt) { window.open((p && p.tel ? 'https://wa.me/' + p.tel.replace(/\D/g, '') : 'https://wa.me/') + '?text=' + encodeURIComponent(txt), '_blank'); }
   function lignesTxt(ls) { return ls.map(function (l) { return l.qte + ' ' + A(l.art).nom; }).join(', '); }
   function dLe(j) { return j === today() ? 'aujourd\'hui' : 'le ' + dshort(j); }
   function dDu(j) { return j === today() ? 'd\'aujourd\'hui' : 'du ' + dshort(j); }
   function reglTxt(r) {
-    if (r.kind === 'paiement') return '✔ Payé ' + fmt(r.montant) + ' ' + dLe(r.jour) + (r.mode ? ' (' + r.mode + ')' : '');
+    if (r.kind === 'paiement') return '✔ Payé ' + fmt(r.montant) + ' ' + dLe(r.jour) + (r.mode ? ' (' + r.mode + ')' : '') + (r.payeur ? ' par ' + r.payeur : '');
     if (r.kind === 'rendu') return '✔ Rendu ' + fmt(r.montant) + ' ' + dLe(r.jour) + (r.mode ? ' (' + r.mode + ')' : '');
     if (r.kind === 'compense') return '⇄ ' + fmt(r.montant) + ' déduits de « ' + (r.avec.lignes ? 'crédit : ' + lignesTxt(r.avec.lignes) : r.avec.txt) + ' » ' + dDu(r.avec.jour);
     return '';
@@ -781,6 +794,8 @@
     if (p.avoirs.length) h += '<div class="daysep">🟠 Ce que la boutique doit à ' + nom + ' — ' + fmt(tA) + '</div>' + openList(p.avoirs);
     h += '<div class="list" style="margin-top:12px">' +
       (s > 0 ? '<button class="li" id="rappel"><span class="ico">📲</span><span class="grow">Envoyer un rappel WhatsApp</span></button>' : '') +
+      '<button class="li" id="mPay"><span class="ico">👥</span><span class="grow">' + nom + ' paie pour plusieurs personnes</span></button>' +
+      '<button class="li" id="mRap"><span class="ico">📨</span><span class="grow">Rappel pour plusieurs personnes (un seul message)</span></button>' +
       '<button class="li" data-a="pret"><span class="ico">🤝</span><span class="grow">La boutique lui a prêté de l\'argent</span></button>' +
       '<button class="li" data-a="garde"><span class="ico">📥</span><span class="grow">' + nom + ' a remis de l\'argent à garder / à rendre</span></button>' +
       (s >= 0 ? '<button class="li" data-a="rendu"><span class="ico">📤</span><span class="grow">La boutique lui a rendu de l\'argent</span></button>' : '<button class="li" data-a="paiement"><span class="ico">💵</span><span class="grow">' + nom + ' a payé</span></button>') +
@@ -798,14 +813,11 @@
       if (k === 'credit' || k === 'paiement') go(k, { personne: p.id }); else go('money', { kind: k, personne: p.id });
     });
     on('#rappel', 'click', function () {
-      var lst = p.dettes.map(function (x) {
-        var quoi = x.lignes ? lignesTxt(x.lignes) : x.txt;
-        var deja = x.montant - x.reste;
-        return '- ' + dshort(x.jour) + ' : ' + quoi + (deja > 0.5 ? ' (' + fmt(x.montant) + ', déjà payé ' + fmt(deja) + ') → reste ' + fmt(x.reste) : ' = ' + fmt(x.reste));
-      }).join('\n');
-      var txt = 'Bonjour ' + p.nom + ', petit rappel de la boutique de Mathias :\n' + lst + '\nTotal à payer : ' + fmt(p.solde) + '.\nMerci et que Dieu vous bénisse !';
-      window.open((p.tel ? 'https://wa.me/' + p.tel.replace(/\D/g, '') : 'https://wa.me/') + '?text=' + encodeURIComponent(txt), '_blank');
+      var txt = 'Bonjour ' + p.nom + ', petit rappel de la boutique de Mathias :\n' + rappelLignes(p) + '\nTotal à payer : ' + fmt(p.solde) + '.\nMerci et que Dieu vous bénisse !';
+      envoyerWA(p, txt);
     });
+    on('#mPay', 'click', function () { go('multi', { mode: 'paiement', payeur: p.id, sel: s > 0 ? [p.id] : [] }); });
+    on('#mRap', 'click', function () { go('multi', { mode: 'rappel', payeur: p.id, sel: s > 0 ? [p.id] : [] }); });
     on('#edit', 'click', function () {
       openSheet('<h3>Modifier</h3><label class="lab">Nom</label><input class="inp" id="eNom" value="' + esc(p.nom) + '">' +
         '<label class="lab">Téléphone</label><input class="inp" id="eTel" inputmode="tel" value="' + esc(p.tel || '') + '">' +
@@ -824,6 +836,133 @@
         });
     });
   };
+
+
+  // ----- Paiement ou rappel pour plusieurs personnes -----
+  function groupesActifs() { return Object.keys(S.groupes).map(function (k) { return S.groupes[k]; }).filter(function (g) { return !g.archive; }).sort(function (x, y) { return x.nom.localeCompare(y.nom); }); }
+  // répartit un montant entre plusieurs personnes : crédits les plus anciens d'abord, toutes personnes confondues
+  function repartir(ids, montant) {
+    var items = [];
+    ids.forEach(function (id) { P(id).dettes.forEach(function (x) { items.push({ p: id, ts: x.ts || x.jour, reste: x.reste }); }); });
+    items.sort(function (x, y) { return x.ts < y.ts ? -1 : x.ts > y.ts ? 1 : 0; });
+    var part = {}, rest = montant;
+    items.forEach(function (it) { if (rest <= 0.0001) return; var t = Math.min(it.reste, rest); part[it.p] = (part[it.p] || 0) + t; rest -= t; });
+    return { part: part, surplus: Math.max(rest, 0) };
+  }
+  SCREENS.multi = function () {
+    var rappel = cur.p.mode === 'rappel';
+    if (!form.init) { form.init = 1; form.sel = {}; (cur.p.sel || []).forEach(function (id) { form.sel[id] = true; }); form.payeur = cur.p.payeur || null; form.surplus = 'avance'; }
+    form.q = form.q || '';
+    var debiteurs = Object.keys(S.personnes).map(P).filter(function (p) { return !p.archive && Math.round(p.solde) > 0; }).sort(function (x, y) { return x.nom.localeCompare(y.nom); });
+    var ids = Object.keys(form.sel).filter(function (k) { return form.sel[k] && Math.round(P(k).solde) > 0; });
+    var total = ids.reduce(function (s2, id) { return s2 + Math.max(P(id).solde, 0); }, 0);
+    var pay = form.payeur ? P(form.payeur) : null;
+    var h = '';
+    // payeur / destinataire
+    h += '<label class="lab" style="margin-top:0">' + (rappel ? '1. À qui envoyer le message ?' : '1. Qui paie ?') + '</label>';
+    if (pay) h += '<div class="sel"><span style="font-size:24px">👤</span><span class="grow">' + esc(pay.nom) + '</span><button class="chip" id="chgPay">Changer</button></div>';
+    else h += '<input class="inp search" id="pq" placeholder="🔎 Chercher le nom…" autocomplete="off"><div class="tiles" style="max-height:30vh">' + Object.keys(S.personnes).map(P).filter(function (p) { return !p.archive; }).sort(function (x, y) { return x.nom.localeCompare(y.nom); }).map(function (p) {
+      return '<button class="tile" data-pay="' + p.id + '" data-q="' + esc(p.nom) + '"><b>' + esc(p.nom) + '</b></button>'; }).join('') + '</div>' +
+      (rappel ? '' : '<div class="muted small" style="margin-top:4px">Facultatif : sans payeur, chaque personne cochée est simplement notée « a payé ».</div>');
+    // groupes
+    var gs = groupesActifs();
+    h += '<label class="lab">' + (rappel ? '2. Pour qui ?' : '2. Pour qui paie-t-il ?') + '</label>';
+    if (gs.length) h += '<div class="chips chipsfin" style="margin-bottom:8px"><span class="muted small" style="align-self:center">Groupes :</span>' + gs.map(function (g) {
+      var tous = g.membres.length && g.membres.every(function (id) { return form.sel[id]; });
+      return '<button class="chip ' + (tous ? 'on' : '') + '" data-grp="' + g.id + '">👥 ' + esc(g.nom) + '</button>'; }).join('') + '</div>';
+    h += '<input class="inp search" id="mq" placeholder="🔎 Chercher parmi ceux qui doivent…" autocomplete="off" value="' + esc(form.q) + '">';
+    h += '<div class="list">' + (debiteurs.length ? debiteurs.map(function (p) {
+      var on_ = !!form.sel[p.id];
+      return '<button class="li" data-sel="' + p.id + '" data-q="' + esc(p.nom) + '" style="' + (on_ ? 'background:var(--vert2)' : '') + '"><span style="font-size:24px">' + (on_ ? '☑️' : '⬜️') + '</span><span class="grow"><b>' + esc(p.nom) + '</b></span><span class="amt rouge">' + fmt(p.solde) + '</span></button>';
+    }).join('') : '<div class="li muted">Personne ne doit rien en ce moment.</div>') + '</div>';
+    h += '<div class="card" style="margin-top:10px"><div class="kv" style="font-size:19px"><span><b>' + ids.length + ' personne(s) cochée(s)</b></span><b class="rouge">' + fmt(total) + '</b></div>' +
+      (ids.length >= 2 ? '<button class="chip" id="saveGrp" style="margin-top:6px">💾 Enregistrer cette sélection comme groupe</button>' : '') +
+      (gs.length ? ' <button class="chip" id="gererGrp" style="margin-top:6px">⚙︎ Gérer les groupes</button>' : '') + '</div>';
+    if (rappel) {
+      var txt = rappelGroupe(pay, ids);
+      h += '<label class="lab">3. Le message</label><div class="card" style="white-space:pre-wrap;font-size:15px">' + esc(txt) + '</div>' +
+        '<div class="sticky"><button class="btn" id="send" ' + (ids.length ? '' : 'disabled') + '>📲 Envoyer sur WhatsApp</button></div>';
+    } else {
+      h += '<label class="lab">3. Combien a-t-il payé ?</label><div class="row"><input class="inp grow" id="mt" inputmode="numeric" placeholder="Montant reçu" value="' + (form.mt || '') + '">' +
+        (total > 0 ? '<button class="chip" id="toutM">Tout : ' + fmt(total) + '</button>' : '') + '</div>' +
+        '<div id="repart"></div>' +
+        '<label class="lab">Payé comment ?</label>' + modeChips('mode') +
+        '<div class="sticky"><button class="btn" id="okM" ' + (ids.length ? '' : 'disabled') + '>Enregistrer le paiement</button></div>';
+    }
+    html(h);
+    function majRepart() {
+      var box = $('#repart'); if (!box) return;
+      var m = num(($('#mt') || {}).value); form.mt = ($('#mt') || {}).value;
+      if (!m || !ids.length) { box.innerHTML = ''; return; }
+      var r = repartir(ids, m);
+      var s2 = '<div class="card" style="margin-top:8px"><h2>Répartition</h2>' + ids.map(function (id) {
+        var v = r.part[id] || 0, reste = P(id).solde - v;
+        return '<div class="kv"><span>' + esc(P(id).nom) + '<div class="muted small">' + (reste > 0.5 ? 'restera ' + fmt(reste) : '✅ à jour') + '</div></span><b>' + fmt(v) + '</b></div>';
+      }).join('');
+      if (r.surplus > 0.5) {
+        var qui = pay || P(ids[0]);
+        s2 += '<div class="note">' + fmt(r.surplus) + ' de plus que le total dû. Ce surplus va sur le compte de <b>' + esc(qui.nom) + '</b> :<div class="chips" style="margin-top:6px"><button class="chip ' + (form.surplus === 'avance' ? 'on' : '') + '" data-sur="avance">Avance pour ses prochains achats</button><button class="chip ' + (form.surplus === 'rendre' ? 'on' : '') + '" data-sur="rendre">À lui rendre</button></div></div>';
+      } else if (m < total - 0.5) s2 += '<div class="muted small">Les crédits les plus anciens sont réglés en premier, toutes personnes confondues. Il restera ' + fmt(total - m) + ' à payer.</div>';
+      box.innerHTML = s2 + '</div>';
+      Array.prototype.forEach.call(box.querySelectorAll('[data-sur]'), function (c) { c.onclick = function () { form.surplus = c.dataset.sur; majRepart(); }; });
+    }
+    majRepart();
+    bindModes();
+    filterBind('#pq', '[data-pay]');
+    on('[data-pay]', 'click', function (el) { form.payeur = el.dataset.pay; render(); });
+    on('#chgPay', 'click', function () { form.payeur = null; render(); });
+    on('[data-sel]', 'click', function (el) { form.sel[el.dataset.sel] = !form.sel[el.dataset.sel]; var y = window.scrollY; render(); window.scrollTo(0, y); });
+    on('#mq', 'input', function (el) { form.q = el.value; var q = norm(el.value); $$('[data-sel]').forEach(function (it) { it.style.display = !q || norm(it.dataset.q).indexOf(q) >= 0 ? '' : 'none'; }); });
+    if (form.q) { var q0 = norm(form.q); $$('[data-sel]').forEach(function (it) { it.style.display = norm(it.dataset.q).indexOf(q0) >= 0 ? '' : 'none'; }); }
+    on('[data-grp]', 'click', function (el) {
+      var g = S.groupes[el.dataset.grp], tous = g.membres.every(function (id) { return form.sel[id]; });
+      g.membres.forEach(function (id) { form.sel[id] = !tous; });
+      var y = window.scrollY; render(); window.scrollTo(0, y);
+    });
+    on('#saveGrp', 'click', function () {
+      var membres = Object.keys(form.sel).filter(function (k) { return form.sel[k]; });
+      openSheet('<h3>Nouveau groupe</h3><div class="muted">' + membres.map(function (id) { return esc(P(id).nom); }).join(', ') + '</div><label class="lab">Nom du groupe</label><input class="inp" id="gNom" placeholder="ex : Foyer de Davy" value="' + (pay ? 'Foyer de ' + esc(pay.nom.split(' ')[0]) : '') + '"><button class="btn" id="gOk">Enregistrer</button><button class="btn sec" id="gNo">Annuler</button>', function (sh) {
+        sh.querySelector('#gNo').onclick = closeSheet;
+        sh.querySelector('#gOk').onclick = function () {
+          var n = sh.querySelector('#gNom').value.trim(); if (!n) return sh.querySelector('#gNom').focus();
+          addEvent({ type: 'groupe', g: { id: 'g' + uid(), nom: n, membres: membres } }); closeSheet(); toast('✅ Groupe « ' + n + ' » enregistré'); render();
+        };
+      });
+    });
+    on('#gererGrp', 'click', function () {
+      openSheet('<h3>Groupes</h3><div class="muted small">Un groupe sert seulement à cocher plusieurs personnes d\'un coup. Chacun peut toujours payer seul.</div><div class="list" style="margin-top:8px">' + groupesActifs().map(function (g) {
+        return '<div class="li"><span class="grow"><b>' + esc(g.nom) + '</b><div class="muted small">' + g.membres.map(function (id) { return esc(P(id).nom); }).join(', ') + '</div></span><button class="x" data-del="' + g.id + '">✕</button></div>';
+      }).join('') + '</div><button class="btn" id="gFerme">Fermer</button>', function (sh) {
+        sh.querySelector('#gFerme').onclick = closeSheet;
+        Array.prototype.forEach.call(sh.querySelectorAll('[data-del]'), function (b) {
+          b.onclick = function () { addEvent({ type: 'groupe', g: { id: b.dataset.del, archive: true } }); closeSheet(); toast('Groupe supprimé'); render(); };
+        });
+      });
+    });
+    on('#toutM', 'click', function () { $('#mt').value = Math.round(total); majRepart(); });
+    on('#mt', 'input', majRepart);
+    on('#send', 'click', function () { envoyerWA(pay, rappelGroupe(pay, ids)); });
+    on('#okM', 'click', function () {
+      var m = num($('#mt').value); if (!m || m <= 0) return $('#mt').focus();
+      var r = repartir(ids, m), lot = 'L' + uid(), n = 0;
+      ids.forEach(function (id) {
+        var v = Math.round(r.part[id] || 0); if (!v) return;
+        var ev = { type: 'paiement', personne: id, montant: v, mode: form.mode, lot: lot }; if (pay) ev.payeur = pay.id;
+        addEvent(ev); n++;
+      });
+      if (r.surplus > 0.5) {
+        var qui = pay ? pay.id : ids[0];
+        var evs = { type: 'paiement', personne: qui, montant: Math.round(r.surplus), mode: form.mode, lot: lot, surplus: form.surplus }; if (pay) evs.payeur = pay.id;
+        addEvent(evs);
+      }
+      saved((pay ? pay.nom + ' a payé ' : 'Paiement de ') + fmt(m) + ' pour ' + n + ' personne(s)', 'carnet');
+    });
+  };
+  function rappelGroupe(dest, ids) {
+    var total = 0;
+    var blocs = ids.map(function (id) { var p = P(id); total += p.solde; return '*' + p.nom + '* — ' + fmt(p.solde) + '\n' + rappelLignes(p); }).join('\n\n');
+    return 'Bonjour' + (dest ? ' ' + dest.nom : '') + ', petit rappel de la boutique de Mathias :\n\n' + (blocs || '(cochez les personnes)') + '\n\n*TOTAL À PAYER : ' + fmt(total) + '*\nMerci et que Dieu vous bénisse !';
+  }
 
   // Articles
   SCREENS.articles = function () {
