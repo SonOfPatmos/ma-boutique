@@ -1,6 +1,6 @@
 // Service worker : permet à l'application de s'ouvrir sans internet.
 // Toujours le réseau d'abord, sans la mémoire cache du navigateur, pour recevoir les mises à jour tout de suite.
-var CACHE = 'ma-boutique-v1.10.0';
+var CACHE = 'ma-boutique-v1.10.1';
 var FILES = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'seed.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {

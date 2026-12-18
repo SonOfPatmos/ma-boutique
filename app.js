@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.10.0';
+  var VERSION = '1.10.1';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -813,7 +813,7 @@
       if (k === 'credit' || k === 'paiement') go(k, { personne: p.id }); else go('money', { kind: k, personne: p.id });
     });
     on('#rappel', 'click', function () {
-      var txt = 'Bonjour ' + p.nom + ', petit rappel de la boutique de Mathias :\n' + rappelLignes(p) + '\nTotal à payer : ' + fmt(p.solde) + '.\nMerci et que Dieu vous bénisse !';
+      var txt = 'Bonjour ' + p.nom + ', petit rappel de la boutique de Mathias :\n' + rappelLignes(p) + '\nTotal à payer : ' + fmt(p.solde) + '.\nMerci et que le DIEU de NAHOMIE vous bénisse !';
       envoyerWA(p, txt);
     });
     on('#mPay', 'click', function () { go('multi', { mode: 'paiement', payeur: p.id, sel: s > 0 ? [p.id] : [] }); });
@@ -961,7 +961,7 @@
   function rappelGroupe(dest, ids) {
     var total = 0;
     var blocs = ids.map(function (id) { var p = P(id); total += p.solde; return '*' + p.nom + '* — ' + fmt(p.solde) + '\n' + rappelLignes(p); }).join('\n\n');
-    return 'Bonjour' + (dest ? ' ' + dest.nom : '') + ', petit rappel de la boutique de Mathias :\n\n' + (blocs || '(cochez les personnes)') + '\n\n*TOTAL À PAYER : ' + fmt(total) + '*\nMerci et que Dieu vous bénisse !';
+    return 'Bonjour' + (dest ? ' ' + dest.nom : '') + ', petit rappel de la boutique de Mathias :\n\n' + (blocs || '(cochez les personnes)') + '\n\n*TOTAL À PAYER : ' + fmt(total) + '*\nMerci et que le DIEU de NAHOMIE vous bénisse !';
   }
 
   // Articles
@@ -1413,7 +1413,7 @@
     on('#ok', 'click', function () {
       var m = num($('#mt').value); if (!m || m <= 0) return $('#mt').focus();
       addEvent({ type: 'dime', montant: m, mode: form.mode }, form.jour);
-      saved('Dîme de ' + fmt(m) + ' enregistrée. Que Dieu bénisse !', 'bilan');
+      saved('Dîme de ' + fmt(m) + ' enregistrée. Que le DIEU de NAHOMIE bénisse !', 'bilan');
     });
   };
 
