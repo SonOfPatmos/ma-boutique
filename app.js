@@ -3,7 +3,7 @@
    envoyées vers Google Sheets quand il y a du réseau. */
 (function () {
   'use strict';
-  var VERSION = '1.7.0';
+  var VERSION = '1.9.0';
   var E = window.BM_ENGINE;
   var MODES = ['Espèces', 'Wave', 'OM'];
   var UNITES = ['Pièce', 'Sachet', 'Paquet', 'Bouteille', 'Cannette', 'Boîte', 'Tas', 'Kg', 'Litre', 'Plateau'];
@@ -78,8 +78,8 @@
   var view = document.getElementById('view');
   var cur = { name: 'home', p: {} };
   var form = {};
-  var TITLES = { home: 'Ma Boutique', credit: 'Vente à crédit', paiement: 'On m\'a payé', achat: 'J\'ai acheté', compter: 'Je compte', autre: 'Autre', money: '', perte: 'Casse / maison', carnet: 'Carnet', personne: '', articles: 'Articles', article: 'Article', bilan: 'Bilan et dîme', dime: 'Verser la dîme', histo: 'Mes saisies', reglages: 'Réglages' };
-  var TAB = { home: 'home', carnet: 'carnet', personne: 'carnet', articles: 'articles', article: 'articles', bilan: 'bilan', dime: 'bilan' };
+  var TITLES = { home: 'Ma Boutique', credit: 'Vente à crédit', paiement: 'On m\'a payé', achat: 'J\'ai acheté', compter: 'Je compte', autre: 'Autre', money: '', perte: 'Casse / maison', carnet: 'Carnet', personne: '', articles: 'Articles', article: 'Article', bilan: 'Bilan et dîme', dime: 'Verser la dîme', histo: 'Mes saisies', reglages: 'Réglages', caisse: 'Argent attendu', ventes: 'Ventes au comptant' };
+  var TAB = { home: 'home', carnet: 'carnet', personne: 'carnet', articles: 'articles', article: 'articles', bilan: 'bilan', dime: 'bilan', caisse: 'home', ventes: 'bilan' };
   function go(name, p, replace) {
     cur = { name: name, p: p || {} }; form = {};
     var st = { name: name, p: cur.p };
@@ -320,7 +320,7 @@
       dimeCard('🙏 Dîme à verser') +
       '<div class="grid2">' +
       '<button class="card action" id="hCarnet" style="min-height:0;align-items:flex-start"><span class="muted">Les clients doivent</span><span class="mid rouge">' + fmt(S.aEncaisser) + '</span></button>' +
-      '<button class="card action" id="hCaisse" style="min-height:0;align-items:flex-start"><span class="muted">Argent attendu</span><span class="mid">' + fmt(S.caisse.attendu) + '</span></button></div>' +
+      '<button class="card action" id="hCaisse" style="min-height:0;align-items:flex-start"><span class="muted">Argent attendu ›</span><span class="mid">' + fmt(S.caisse.attendu) + '</span><span class="muted small">touchez pour le détail</span></button></div>' +
       (!dejaCompte ? '<div class="note">⏰ Dernier comptage de l\'argent : ' + (dc ? dlong(dc.jour) : '—') + '. Pensez à compter ce soir.</div>' : '') +
       (R.depart ? '<div class="info">Le prochain comptage du stock sera un <b>comptage de départ</b> (aucune vente calculée).</div>' : '') +
       '<div class="grid2" style="margin-top:4px">' +
@@ -337,7 +337,7 @@
     bindDimeCard();
     on('#hStart', 'click', function () { go('reglages'); });
     on('#hCarnet', 'click', function () { go('carnet'); });
-    on('#hCaisse', 'click', function () { go('compter', { argent: 1 }); });
+    on('#hCaisse', 'click', function () { go('caisse'); });
   };
   function annTxt(ann) { return ann ? '<div class="small" style="color:var(--rouge);text-decoration:none;opacity:1">↩︎ Annulé' + (ann.par ? ' par ' + esc(ann.par) : '') + ' ' + (ann.jour === today() ? 'aujourd\'hui' : 'le ' + dshort(ann.jour)) + '</div>' : ''; }
   function dimeCard(titre) {
@@ -611,8 +611,10 @@
       if (ec !== 0) h += '<label class="lab">Explication (pas obligatoire)</label><input class="inp" id="expl" style="font-size:18px" placeholder="ex : monnaie mal rendue">';
       h += '</div>';
     }
+    if (res.stockId && !res.depart) h += '<button class="btn sec" id="vdet">🔢 Voir le détail des ventes de ce comptage</button>';
     h += '<button class="btn" id="fin">Terminé</button>';
     html(h);
+    on('#vdet', 'click', function () { go('ventes', { id: res.stockId }, true); });
     on('#fin', 'click', function () {
       var ex = $('#expl');
       if (ex && ex.value.trim() && res.caisseId) {
@@ -626,6 +628,7 @@
       var nb = Object.keys(form.comptes).length, res = { ventes: [], plus: [], nbComptes: nb, depart: R.depart && nb > 0 };
       if (nb) {
         var ev = addEvent({ type: 'comptageStock', comptes: form.comptes, depart: !!R.depart });
+        res.stockId = ev.id;
         res.ventes = S.ventes.filter(function (x) { return x.ts === ev.ts; });
         res.plus = S.ecartsStock.filter(function (x) { return x.ts === ev.ts; });
         if (R.depart) { R.depart = false; save('bm_reglages', R); }
@@ -1000,6 +1003,213 @@
     on('#arch', 'click', function () { confirmBox('Retirer « ' + esc(a.nom) + ' » de la liste ?', 'Oui, retirer', function () { addEvent({ type: 'article', art: { id: a.id, archive: true } }); go('articles', {}, true); }); });
   };
 
+
+  // Détail de l'argent attendu
+  var CAT_FLUX = {
+    comptageStock: ['in', '🔢 Ventes au comptant (trouvées aux comptages du stock)'],
+    paiement: ['in', '💵 Paiements de clients'],
+    garde: ['in', '📥 Argent remis par des personnes (à garder / à rendre)'],
+    apport: ['in', '➕ Argent personnel ajouté'],
+    epargneRet: ['in', '🏧 Repris de l\'épargne'],
+    achat: ['out', '🛒 Achats payés'],
+    paiementFournisseur: ['out', '🏭 Paiements aux fournisseurs'],
+    depense: ['out', '🚚 Dépenses'],
+    pret: ['out', '🤝 Prêts'],
+    rendu: ['out', '📤 Argent rendu'],
+    prelevement: ['out', '👛 Argent pris pour Mathias'],
+    epargne: ['out', '🏦 Mis de côté (épargne)'],
+    dime: ['out', '🙏 Dîme versée']
+  };
+  var evMap = null, evMapLen = -1;
+  function evById(id) { if (evMapLen !== events.length) { evMap = {}; events.forEach(function (x) { evMap[x.id] = x; }); evMapLen = events.length; } return evMap[id]; }
+  function joursDepuis(j) { return Math.round((new Date(today() + 'T12:00:00') - new Date(j + 'T12:00:00')) / 864e5); }
+  SCREENS.caisse = function () {
+    var dc = S.caisse.dernier || { ts: '', jour: today(), esp: 0, wave: 0, om: 0, total: 0 };
+    var fl = S.flux.filter(function (f) { return f.ts > dc.ts; });
+    form.ouv = form.ouv || {};
+    var groupes = {}, ordre = [];
+    fl.forEach(function (f) {
+      var k = f.type === 'epargne' && f.montant > 0 ? 'epargneRet' : f.type;
+      if (!CAT_FLUX[k]) k = f.montant > 0 ? 'apport' : 'depense';
+      if (!groupes[k]) { groupes[k] = { k: k, total: 0, list: [] }; ordre.push(k); }
+      groupes[k].total += f.montant; groupes[k].list.push(f);
+    });
+    var entrees = 0, sorties = 0;
+    fl.forEach(function (f) { if (f.montant > 0) entrees += f.montant; else sorties -= f.montant; });
+    // répartition indicative par moyen
+    var parMode = { 'Espèces': dc.esp || 0, 'Wave': dc.wave || 0, 'OM': dc.om || 0 }, comptant = 0;
+    fl.forEach(function (f) { if (!f.mode) comptant += f.montant; else parMode[f.mode] = (parMode[f.mode] || 0) + f.montant; });
+    var jc = joursDepuis(dc.jour), ds = S.dernierStock;
+    var h = '<div class="card" style="text-align:center"><div class="muted">Argent qui devrait être là (espèces + Wave + Orange Money)</div><div class="big">' + fmt(S.caisse.attendu) + '</div>' +
+      '<div class="muted small">= dernier comptage + entrées notées − sorties notées depuis</div></div>';
+    // alertes
+    if (jc >= 2) h += '<div class="bad">⏰ L\'argent n\'a pas été compté depuis <b>' + jc + ' jours</b> (' + dlong(dc.jour) + '). Plus on attend, plus un écart est difficile à expliquer.</div>';
+    else if (jc === 1) h += '<div class="note">L\'argent a été compté hier. Pensez à le compter ce soir.</div>';
+    if (!ds || ds.ts < dc.ts) h += '<div class="info">Les ventes au comptant depuis le dernier comptage de l\'argent <b>ne sont pas encore incluses</b> : elles ne seront connues qu\'au prochain comptage du stock. Il est donc normal que la caisse réelle soit plus haute que ce chiffre en cours de journée.</div>';
+    else h += '<div class="info">Dernier comptage du stock : ' + dlong(ds.jour) + ' à ' + ds.ts.slice(11, 16) + ' (' + ds.n + ' articles). Les ventes au comptant <b>faites depuis</b> ne sont pas encore incluses.</div>';
+    h += '<button class="btn" id="cpt">💰 Compter l\'argent maintenant</button>';
+    h += '<button class="btn sec" id="cvt">🔢 Voir le détail des ventes au comptant</button>';
+    // calcul
+    h += '<div class="card" style="margin-top:12px"><h2>🧮 Le calcul</h2>' +
+      '<div class="kv"><span>Point de départ : ' + (dc.init ? 'reprise du fichier Excel' : 'dernier comptage') + '<div class="muted small">' + dlong(dc.jour) + (dc.ts ? ' à ' + dc.ts.slice(11, 16) : '') + (dc.par ? ' · par ' + esc(dc.par) : '') + '</div></span><b>' + fmt(dc.total) + '</b></div>' +
+      '<div class="muted small" style="padding:2px 0 6px">💵 ' + fmt(dc.esp) + ' · 🌊 ' + fmt(dc.wave) + ' · 🟠 ' + fmt(dc.om) + (dc.ecart != null && Math.round(dc.ecart) ? ' · écart constaté ce jour-là : <span class="' + (dc.ecart < 0 ? 'rouge' : 'orange') + '">' + (dc.ecart > 0 ? '+' : '') + fmt(dc.ecart) + '</span>' : '') + (dc.note ? ' (« ' + esc(dc.note) + ' »)' : '') + '</div>' +
+      '<div class="kv"><span>➕ Entrées notées depuis</span><b class="vert">+ ' + fmt(entrees) + '</b></div>' +
+      '<div class="kv"><span>➖ Sorties notées depuis</span><b class="rouge">− ' + fmt(sorties) + '</b></div>' +
+      '<div class="kv" style="font-size:19px"><span><b>= Argent attendu</b></span><b>' + fmt(S.caisse.attendu) + '</b></div></div>';
+    // groupes
+    function bloc(sens, titre) {
+      var ks = ordre.filter(function (k) { return CAT_FLUX[k][0] === sens; });
+      var out = '<div class="daysep">' + titre + '</div>';
+      if (!ks.length) return out + '<div class="list"><div class="li muted">Rien depuis le dernier comptage.</div></div>';
+      return out + '<div class="list">' + ks.map(function (k) {
+        var g = groupes[k], o = form.ouv[k];
+        var s = '<button class="li" data-g="' + k + '"><span class="grow"><b style="font-size:16px">' + CAT_FLUX[k][1] + '</b><div class="muted small">' + g.list.length + ' opération(s) · ' + (o ? 'touchez pour replier' : 'touchez pour voir le détail') + '</div></span><span class="amt ' + (sens === 'in' ? 'vert' : 'rouge') + '">' + (sens === 'in' ? '+ ' : '− ') + fmt(Math.abs(g.total)) + '</span><span class="muted">' + (o ? '▾' : '›') + '</span></button>';
+        if (o) s += g.list.slice().reverse().map(function (f) {
+          var ev = f.type !== 'comptageStock' ? evById(f.id) : null, lib = ev ? describe(ev)[1] : f.quoi;
+          return '<div class="li" data-voir="' + f.id + '" style="cursor:pointer;padding-left:30px;background:#fafbf8"><span class="grow" style="font-size:15px">' + esc(lib) + '<div class="muted small">📅 ' + dshort(f.jour) + ' ' + (f.ts || '').slice(11, 16) + (f.mode ? ' · ' + esc(f.mode) : '') + (f.par ? ' · par ' + esc(f.par) : '') + '</div></span><span class="amt">' + fmt(Math.abs(f.montant)) + '</span></div>';
+        }).join('');
+        return s;
+      }).join('') + '</div>';
+    }
+    h += bloc('in', '➕ Ce qui est entré depuis le dernier comptage');
+    h += bloc('out', '➖ Ce qui est sorti depuis le dernier comptage');
+    // par moyen
+    h += '<div class="card" style="margin-top:12px"><h2>📱 Par moyen de paiement (indicatif)</h2>' +
+      '<div class="kv"><span>💵 Espèces (hors ventes au comptant)</span><b>' + fmt(parMode['Espèces']) + '</b></div>' +
+      '<div class="kv"><span>🌊 Wave</span><b>' + fmt(parMode['Wave']) + '</b></div>' +
+      '<div class="kv"><span>🟠 Orange Money</span><b>' + fmt(parMode['OM']) + '</b></div>' +
+      (Math.round(comptant) ? '<div class="kv"><span>🔢 Ventes au comptant (moyen inconnu)</span><b>' + fmt(comptant) + '</b></div>' : '') +
+      '<div class="muted small" style="margin-top:6px">Ce partage suit le moyen choisi à chaque saisie. Pour les ventes au comptant, on ne sait pas si le client a payé en espèces, Wave ou OM : seul le <b>total</b> peut être vérifié exactement.</div></div>';
+    // historique des comptages
+    var cs = S.caisses.slice(-8).reverse();
+    h += '<div class="daysep">📋 Derniers comptages de l\'argent</div><div class="list">' + (cs.length ? cs.map(function (c) {
+      var ec = Math.round(c.ecart);
+      return '<div class="li" data-voir="' + c.id + '" style="cursor:pointer"><span class="grow" style="font-size:15px">' + dlong(c.jour) + ' · ' + (c.ts || '').slice(11, 16) + '<div class="muted small">compté ' + fmt(c.total) + ' · attendu ' + fmt(c.attendu) + (c.note ? ' · « ' + esc(c.note) + ' »' : '') + '</div></span><span class="amt ' + (ec < 0 ? 'rouge' : ec > 0 ? 'orange' : 'vert') + '">' + (ec === 0 ? '✅ 0' : (ec > 0 ? '+' : '') + fmt(ec)) + '</span></div>';
+    }).join('') : '<div class="li muted">Aucun comptage pour l\'instant.</div>') + '</div>';
+    if (cs.length) {
+      var tot = S.caisses.reduce(function (s2, c) { return s2 + c.ecart; }, 0);
+      h += '<div class="muted small" style="margin:6px 4px">Écart cumulé de tous les comptages : <b class="' + (tot < 0 ? 'rouge' : 'orange') + '">' + fmt(tot) + '</b>. Un manque qui revient souvent = un oubli de saisie (achat, crédit, argent pris) ou de la monnaie mal rendue.</div>';
+    }
+    h += '<div class="card" style="margin-top:12px"><h2>💡 Comment lire ce chiffre</h2><div style="font-size:15px">' +
+      '• Juste après un comptage de l\'argent, l\'argent attendu est égal à ce qui a été compté.<br>' +
+      '• Ensuite, chaque saisie qui touche à l\'argent le fait monter ou descendre.<br>' +
+      '• Les ventes au comptant ne sont ajoutées qu\'au comptage du stock : en journée, la caisse réelle est donc plus haute.<br>' +
+      '• Le soir : compter <b>d\'abord le stock, puis l\'argent</b>. La différence entre « compté » et « attendu » est l\'écart du jour.</div></div>';
+    html(h);
+    on('#cpt', 'click', function () { go('compter', { argent: 1 }); });
+    on('#cvt', 'click', function () { go('ventes'); });
+    on('[data-g]', 'click', function (el) { form.ouv[el.dataset.g] = !form.ouv[el.dataset.g]; render(); });
+    on('[data-voir]', 'click', function (el) { showDetail(el.dataset.voir); });
+  };
+
+
+  // ----- Ventes au comptant (trouvées aux comptages du stock) -----
+  function nbJours(d1, d2) { return Math.max(1, Math.round((new Date(d2 + 'T12:00:00') - new Date(d1 + 'T12:00:00')) / 864e5)); }
+  function choixPeriode(pref, defaut) {
+    var k = pref + 'p'; form[k] = form[k] || defaut;
+    var t = today(), du, au = t, lab;
+    var p = form[k];
+    if (p === '7j') { du = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10); lab = '7 derniers jours'; }
+    else if (p === '30j') { du = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10); lab = '30 derniers jours'; }
+    else if (p === 'tout') { du = '2000-01-01'; lab = 'Depuis le début'; }
+    else if (p === 'perso') { form[pref + 'du'] = form[pref + 'du'] || t.slice(0, 8) + '01'; form[pref + 'au'] = form[pref + 'au'] || t; du = form[pref + 'du']; au = form[pref + 'au']; lab = du === au ? dlong(du) : 'Du ' + dshort(du) + (au === t ? ' à aujourd\'hui' : ' au ' + dshort(au)); }
+    else { var pr = periode(p); du = pr[0]; au = pr[1]; lab = pr[2]; }
+    var h = '<div class="chips chipsfin">' + [['7j', '7 jours'], ['30j', '30 jours'], ['mois', 'Ce mois'], ['moisPrec', 'Mois dernier'], ['tout', 'Tout'], ['perso', 'Choisir…']].map(function (o) {
+      return '<button class="chip ' + (p === o[0] ? 'on' : '') + '" data-per="' + pref + ':' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+      (p === 'perso' ? '<div class="grid2" style="margin-top:8px"><input type="date" class="inp" data-pdu="' + pref + '" style="font-size:16px" value="' + du + '"><input type="date" class="inp" data-pau="' + pref + '" style="font-size:16px" value="' + au + '"></div>' : '');
+    return { du: du, au: au, lab: lab, html: h };
+  }
+  function bindPeriode() {
+    on('[data-per]', 'click', function (el) { var x = el.dataset.per.split(':'); form[x[0] + 'p'] = x[1]; render(); });
+    on('[data-pdu]', 'change', function (el) { form[el.dataset.pdu + 'du'] = el.value; render(); });
+    on('[data-pau]', 'change', function (el) { form[el.dataset.pau + 'au'] = el.value; render(); });
+  }
+  SCREENS.ventes = function () {
+    if (cur.p.id && !form.init) { form.init = 1; form.vvue = 'comptages'; form.ouvC = {}; form.ouvC[cur.p.id] = true; var c0 = S.comptages.filter(function (c) { return c.id === cur.p.id; })[0]; if (c0) { form.vp = 'perso'; form.vdu = c0.jour; form.vau = c0.jour; } }
+    form.ouvC = form.ouvC || {}; form.vq = form.vq || ''; form.vvue = form.vvue || 'articles';
+    var P_ = choixPeriode('v', '30j');
+    var cs = S.comptages.filter(function (c) { return c.jour >= P_.du && c.jour <= P_.au; });
+    var credits = S.ventes.filter(function (v) { return v.mode === 'credit' && v.jour >= P_.du && v.jour <= P_.au; });
+    // agrégat par article
+    var ag = {}, debut = null, fin = null;
+    function A_(id) { return ag[id] || (ag[id] = { art: id, qC: 0, mC: 0, gC: 0, qK: 0, mK: 0, gK: 0, depuis: null, dernier: null }); }
+    cs.forEach(function (c) {
+      if (!fin || c.jour > fin) fin = c.jour;
+      c.det.forEach(function (x) {
+        if (c.depart) return;
+        var g = A_(x.art);
+        g.qC += x.vendu; g.mC += x.montant; g.gC += x.marge;
+        var dep = x.depuis || c.jour;
+        if (!g.depuis || dep < g.depuis) g.depuis = dep;
+        if (!g.dernier || c.jour > g.dernier) g.dernier = c.jour;
+        if (x.vendu && (!debut || dep < debut)) debut = dep;
+      });
+    });
+    credits.forEach(function (v) { var g = A_(v.art); g.qK += v.qte; g.mK += v.montant; g.gK += v.marge; });
+    var totC = 0, totK = 0, marge = 0;
+    Object.keys(ag).forEach(function (k) { var g = ag[k]; totC += g.mC; totK += g.mK; marge += g.gC + g.gK; });
+    var tot = totC + totK;
+    var h = '<div class="card"><h2>🔢 Ventes au comptant</h2><div class="muted small">Mathias ne note pas ses ventes au comptant : l\'application les trouve à chaque comptage du stock (ce qui devait rester − ce qui a été compté), article par article, depuis le comptage précédent de cet article.</div><div style="margin-top:10px">' + P_.html + '</div></div>';
+    h += '<div class="card"><h2>' + esc(P_.lab) + '</h2>' +
+      '<div class="kv"><span>🔢 Ventes au comptant <span class="muted small">(' + cs.filter(function (c) { return !c.depart; }).length + ' comptage(s))</span></span><b>' + fmt(totC) + '</b></div>' +
+      '<div class="kv"><span>📝 Ventes à crédit</span><b>' + fmt(totK) + '</b></div>' +
+      '<div class="kv" style="font-size:19px"><span><b>Total vendu</b></span><b>' + fmt(tot) + '</b></div>' +
+      '<div class="kv"><span>Part du comptant</span><b>' + (tot ? Math.round(totC * 100 / tot) : 0) + ' %</b></div>' +
+      '<div class="kv"><span>Bénéfice</span><b class="vert">' + fmt(marge) + '</b></div>' +
+      '<div class="kv"><span>Dîme correspondante</span><b>' + fmt(Math.max(marge, 0) * S.taux) + '</b></div>' +
+      (debut && fin && (debut < P_.du || fin !== P_.au) && P_.du !== '2000-01-01' ? '<div class="info" style="margin-top:8px">ℹ️ Les ventes au comptant trouvées couvrent en réalité <b>du ' + dshort(debut) + (fin === today() ? ' à aujourd\'hui' : ' au ' + dshort(fin)) + '</b> : un comptage compte tout ce qui s\'est vendu depuis le comptage précédent de chaque article.</div>' : '') +
+      '</div>';
+    h += '<div class="chips" style="margin:4px 0 8px"><button class="chip ' + (form.vvue === 'articles' ? 'on' : '') + '" data-vue="articles">📦 Par article</button><button class="chip ' + (form.vvue === 'comptages' ? 'on' : '') + '" data-vue="comptages">🔢 Par comptage (' + cs.length + ')</button></div>';
+    if (form.vvue === 'articles') {
+      var q = norm(form.vq.trim());
+      var list = Object.keys(ag).map(function (k) { return ag[k]; }).filter(function (g) { return (g.qC || g.qK) && (!q || norm(A(g.art).nom).indexOf(q) >= 0); })
+        .sort(function (x, y) { return (y.mC + y.mK) - (x.mC + x.mK); });
+      h += '<input class="inp search" id="vq" placeholder="🔎 Chercher un article…" autocomplete="off" value="' + esc(form.vq) + '">';
+      h += '<div class="list">' + (list.length ? list.map(function (g) {
+        var deb = g.depuis && g.qC ? g.depuis : P_.du === '2000-01-01' ? null : P_.du, finA = g.dernier || P_.au;
+        var jours = deb ? nbJours(deb, finA) : null, qt = g.qC + g.qK;
+        return '<button class="li" data-art="' + g.art + '" style="align-items:flex-start"><span class="grow"><b style="font-size:16px">' + esc(A(g.art).nom) + '</b>' +
+          '<div class="small">' + (g.qC ? g.qC + ' au comptant' : '') + (g.qC && g.qK ? ' + ' : '') + (g.qK ? g.qK + ' à crédit' : '') + (g.qC && g.qK ? ' = <b>' + qt + '</b>' : '') + '</div>' +
+          '<div class="muted small">' + (g.qC && g.depuis ? 'comptant depuis le ' + dshort(g.depuis) + ' · ' : '') + (jours ? '≈ ' + (Math.round(qt / jours * 10) / 10).toString().replace('.', ',') + ' / jour' : '') + '</div></span>' +
+          '<span style="text-align:right"><span class="amt">' + fmt(g.mC + g.mK) + '</span><br><span class="small vert">+' + fmt(g.gC + g.gK) + '</span></span></button>';
+      }).join('') : '<div class="li muted">Aucune vente sur cette période.</div>') + '</div>';
+      h += '<div class="muted small" style="margin:4px">Montant vendu à droite, bénéfice en vert dessous. Touchez un article pour ouvrir sa fiche.</div>';
+    } else {
+      h += '<div class="list">' + (cs.length ? cs.slice().reverse().map(function (c) {
+        var t = 0, m = 0; c.det.forEach(function (x) { t += x.montant; m += x.marge; });
+        var vend = c.det.filter(function (x) { return x.vendu; }).sort(function (x, y) { return y.montant - x.montant; });
+        var o = form.ouvC[c.id];
+        var s = '<button class="li" data-c="' + c.id + '" style="align-items:flex-start"><span class="grow"><b style="font-size:16px">' + dlong(c.jour) + ' · ' + c.ts.slice(11, 16) + '</b>' +
+          '<div class="muted small">' + (c.par ? 'par ' + esc(c.par) + ' · ' : '') + c.det.length + ' article(s) compté(s)' + (c.depart ? ' · comptage de départ' : '') + '</div>' +
+          (c.depart ? '' : '<div class="small">Bénéfice ' + fmt(m) + ' · dîme ' + fmt(Math.max(m, 0) * S.taux) + '</div>' +
+            (vend.length && !o ? '<div class="muted small">' + vend.slice(0, 3).map(function (x) { return esc(A(x.art).nom) + ' ' + fmt(x.montant); }).join(' · ') + (vend.length > 3 ? '…' : '') + '</div>' : '')) +
+          '</span><span style="text-align:right"><span class="amt">' + (c.depart ? '—' : fmt(t)) + '</span><br><span class="muted">' + (o ? '▾' : '›') + '</span></span></button>';
+        if (o) {
+          s += '<div style="background:#fafbf8;padding:4px 0">' + c.det.slice().sort(function (x, y) { return y.montant - x.montant || A(x.art).nom.localeCompare(A(y.art).nom); }).map(function (x) {
+            var j = x.depuis ? nbJours(x.depuis, c.jour) : null;
+            return '<div class="li" style="background:transparent;padding-left:24px;align-items:flex-start"><span class="grow" style="font-size:15px"><b>' + esc(A(x.art).nom) + '</b>' +
+              '<div class="muted small">' + (x.depuis ? 'depuis le ' + dshort(x.depuis) + ' (' + j + ' j)' : 'premier comptage') + ' · prévu ' + Math.round(x.avant) + ', compté ' + x.compte + '</div>' +
+              '<div class="small">' + (c.depart ? 'stock remis à jour' : x.vendu ? '<b>' + x.vendu + ' vendu(s)</b> à ' + fmt(x.prix) + (j ? ' · ≈ ' + (Math.round(x.vendu / j * 10) / 10).toString().replace('.', ',') + ' / jour' : '') : x.surplus ? '<span class="orange">' + x.surplus + ' de plus que prévu (achat ou retour oublié ?)</span>' : 'rien vendu') + '</div></span>' +
+              '<span class="amt">' + (x.montant ? fmt(x.montant) : '') + '</span></div>';
+          }).join('') +
+            (c.nonComptes && c.nonComptes.length ? '<div class="note" style="margin:8px 12px">' + c.nonComptes.length + ' article(s) avec du stock n\'ont pas été comptés ce jour-là (leurs ventes seront trouvées au prochain comptage) : ' + c.nonComptes.slice(0, 12).map(function (id) { return esc(A(id).nom); }).join(', ') + (c.nonComptes.length > 12 ? '…' : '') + '</div>' : '') +
+            '<div style="padding:4px 12px 8px"><button class="chip" data-voir="' + c.id + '">Voir la saisie complète</button></div></div>';
+        }
+        return s;
+      }).join('') : '<div class="li muted">Aucun comptage du stock sur cette période.</div>') + '</div>';
+    }
+    html(h);
+    bindPeriode();
+    on('[data-vue]', 'click', function (el) { form.vvue = el.dataset.vue; render(); });
+    on('[data-c]', 'click', function (el) { form.ouvC[el.dataset.c] = !form.ouvC[el.dataset.c]; render(); });
+    on('[data-art]', 'click', function (el) { go('article', { id: el.dataset.art }); });
+    on('[data-voir]', 'click', function (el) { showDetail(el.dataset.voir); });
+    var tq;
+    on('#vq', 'input', function (el) {
+      clearTimeout(tq); tq = setTimeout(function () { form.vq = el.value; var pos = el.selectionStart; render(); var n = $('#vq'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { } } }, 250);
+    });
+  };
+
   // Bilan & dîme
   function periode(code) {
     var t = today(), d = new Date(t + 'T12:00:00');
@@ -1038,18 +1248,21 @@
       '<div class="card"><h2>Bénéfice et dîme par article</h2>' + (B.liste.length ? '<table class="t"><tr><th>Article</th><th class="n">Qté</th><th class="n">Bénéfice</th><th class="n">Dîme</th></tr>' +
         B.liste.map(function (x) { return '<tr><td>' + esc(A(x.art).nom) + '</td><td class="n">' + x.qte + '</td><td class="n">' + fmt(x.marge) + '</td><td class="n">' + fmt(Math.max(x.marge, 0) * S.taux) + '</td></tr>'; }).join('') + '</table>' : '<div class="muted">Aucune vente sur cette période.</div>') + '</div>' +
       '<div class="card"><h2>La boutique aujourd\'hui</h2>' +
-      '<div class="kv"><span>Argent attendu (espèces + Wave + OM)</span><b>' + fmt(S.caisse.attendu) + '</b></div>' +
+      '<div class="kv" id="bCaisse" style="cursor:pointer"><span>Argent attendu (espèces + Wave + OM) <span class="vert small">détail ›</span></span><b>' + fmt(S.caisse.attendu) + '</b></div>' +
       '<div class="kv"><span>Valeur du stock</span><b>' + fmt(S.valeurStock) + '</b></div>' +
       '<div class="kv"><span>Les clients doivent à la boutique</span><b class="rouge">' + fmt(S.aEncaisser) + '</b></div>' +
       '<div class="kv"><span>La boutique doit à des personnes</span><b class="orange">' + fmt(S.aRendre) + '</b></div>' +
       '<div class="kv"><span>La boutique doit aux fournisseurs</span><b class="orange">' + fmt(S.detteFourn) + '</b></div>' +
       '<div class="kv"><span>Épargne mise de côté</span>' + (form.voirEp ? '<b>' + fmt(S.epargne) + '</b>' : '<button class="chip" id="voirEp">•••••  Afficher</button>') + '</div></div>' +
+      '<button class="btn sec" id="bVentes">🔢 Ventes au comptant (détail des comptages)</button>' +
       '<button class="btn sec" id="histo">📜 Toutes mes saisies</button>');
     on('[data-per]', 'click', function (el) { form.per = el.dataset.per; render(); });
     on('#du', 'change', function (el) { form.du = el.value; render(); });
     on('#au', 'change', function (el) { form.au = el.value; render(); });
     bindDimeCard();
     on('#histo', 'click', function () { go('histo'); });
+    on('#bCaisse', 'click', function () { go('caisse'); });
+    on('#bVentes', 'click', function () { go('ventes'); });
     on('#voirEp', 'click', function () { confirmBox('Afficher le montant de l\'épargne ?', 'Oui, afficher', function () { form.voirEp = true; render(); }); });
   };
   SCREENS.dime = function () {

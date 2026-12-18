@@ -32,13 +32,13 @@
       taux: 0.10, base: 'marge',
       dimeDepart: 0, dimeVersee: 0, epargne: 0,
       caisse: { dernier: null, attendu: 0, depuis: { entrees: 0, sorties: 0, ventes: 0 } },
-      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [], details: {}, fusions: [],
+      ventes: [], depenses: [], pertes: [], dimes: [], caisses: [], flux: [], ecartsStock: [], details: {}, fusions: [], comptages: [],
       usage: {}, usagePers: {}, derniereDate: null, annules: annules
     };
 
     function art(id) { return S.articles[id]; }
-    function cashIn(e, m, quoi) { S.caisse.attendu += m; S.flux.push({ ts: e.ts, jour: e.jour, montant: m, quoi: quoi }); }
-    function cashOut(e, m, quoi) { S.caisse.attendu -= m; S.flux.push({ ts: e.ts, jour: e.jour, montant: -m, quoi: quoi }); }
+    function cashIn(e, m, quoi) { S.caisse.attendu += m; S.flux.push({ ts: e.ts, jour: e.jour, montant: m, quoi: quoi, id: e.id, type: e.type, mode: e.type === 'comptageStock' ? null : (e.mode || 'Espèces'), par: e.par }); }
+    function cashOut(e, m, quoi) { S.caisse.attendu -= m; S.flux.push({ ts: e.ts, jour: e.jour, montant: -m, quoi: quoi, id: e.id, type: e.type, mode: e.mode || 'Espèces', par: e.par }); }
     function pers(id) {
       if (!S.personnes[id]) S.personnes[id] = { id: id, nom: '?', solde: 0, histo: [] };
       return newP(S.personnes[id]);
@@ -127,7 +127,7 @@
           });
           (e.fournisseurs || []).forEach(function (f) { S.fournisseurs[f.id] = { id: f.id, nom: f.nom, dette: f.dette || 0 }; });
           var c = e.caisse || { esp: 0, wave: 0, om: 0 };
-          S.caisse.dernier = { ts: e.ts, jour: e.jour, esp: c.esp, wave: c.wave, om: c.om, total: c.esp + c.wave + c.om };
+          S.caisse.dernier = { ts: e.ts, jour: e.jour, esp: c.esp, wave: c.wave, om: c.om, total: c.esp + c.wave + c.om, init: true };
           S.caisse.attendu = S.caisse.dernier.total;
           break;
 
@@ -268,15 +268,18 @@
           break;
 
         case 'comptageStock':
+          S.dernierStock = { ts: e.ts, jour: e.jour, n: Object.keys(e.comptes).length, depart: !!e.depart, par: e.par };
           var det = S.details[e.id] = [];
+          var nonComptes = S.ordreArticles.filter(function (id) { var x = S.articles[id]; return x && !x.archive && x.stock > 0 && e.comptes[id] == null; });
+          S.comptages.push({ id: e.id, ts: e.ts, jour: e.jour, par: e.par, depart: !!e.depart, det: det, nonComptes: nonComptes });
           Object.keys(e.comptes).forEach(function (id) {
             var a = art(id); if (!a) return;
             var compte = e.comptes[id], diff = a.stock - compte;
-            det.push({ art: id, avant: a.stock, compte: compte, vendu: !e.depart && diff > 0 ? diff : 0, surplus: !e.depart && diff < 0 ? -diff : 0, montant: !e.depart && diff > 0 ? diff * a.prix : 0, marge: !e.depart && diff > 0 ? diff * (a.prix - a.cmup) : 0, prix: a.prix });
+            det.push({ art: id, avant: a.stock, compte: compte, vendu: !e.depart && diff > 0 ? diff : 0, surplus: !e.depart && diff < 0 ? -diff : 0, montant: !e.depart && diff > 0 ? diff * a.prix : 0, marge: !e.depart && diff > 0 ? diff * (a.prix - a.cmup) : 0, prix: a.prix, depuis: a.compteLe || a.creeLe || null });
             if (!e.depart && diff > 0) {
               var mt = diff * a.prix, cout = diff * a.cmup;
               S.ventes.push({ ts: e.ts, jour: e.jour, art: id, qte: diff, montant: mt, cout: cout, marge: mt - cout, mode: 'comptant' });
-              cashIn(e, mt, 'Ventes au comptant');
+              cashIn(e, mt, 'Vendu au comptant : ' + diff + ' ' + a.nom);
             } else if (!e.depart && diff < 0) {
               S.ecartsStock.push({ ts: e.ts, jour: e.jour, art: id, qte: -diff });
             }
@@ -289,7 +292,7 @@
           var ec = tc - S.caisse.attendu;
           S.caisses.push({ ts: e.ts, jour: e.jour, id: e.id, attendu: S.caisse.attendu, total: tc, ecart: ec, esp: e.esp, wave: e.wave, om: e.om, note: e.note });
           S.details[e.id] = S.caisses[S.caisses.length - 1];
-          S.caisse.dernier = { ts: e.ts, jour: e.jour, esp: e.esp, wave: e.wave, om: e.om, total: tc };
+          S.caisse.dernier = { ts: e.ts, jour: e.jour, esp: e.esp, wave: e.wave, om: e.om, total: tc, id: e.id, par: e.par, ecart: ec, note: e.note };
           S.caisse.attendu = tc;
           break;
       }
